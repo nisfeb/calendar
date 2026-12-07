@@ -38,6 +38,7 @@
             color+s+'#1E1B4B'
             image+s+'/grubbery/tiles/icon/calendar'
             href+s+'/apps/calendar'
+            kind+s+'app'
         ==
       %+  spin:loader  ball
       :~  (manifest:loader 0)
