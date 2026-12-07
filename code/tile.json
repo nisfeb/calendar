@@ -3,5 +3,6 @@
   "info": "Events and schedules",
   "color": "#1E1B4B",
   "image": "/grubbery/tiles/icon/calendar",
-  "href": "/apps/calendar"
+  "href": "/apps/calendar",
+  "kind": "app"
 }
