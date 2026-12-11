@@ -1414,4 +1414,69 @@
       rows   (~(put by rows) id.i.now [etag.e.i.now refs])
     ==
   [[thru stops o] [thru zone.c rows]]
+::  +next-midnight: the next midnight in zone (UTC when ~), as a UTC
+::  instant. At a midnight exactly, it is the one after.
+++  next-midnight
+  |=  [zone=(unit @t) now=@da]
+  ^-  @da
+  =/  day=@da  (add (day-floor:rules (wall:rules zone now)) ~d1)
+  (fall (place:rules zone day) day)
+::  +next-days: one calendar's next 8 days, as the family screen reads
+::  them. The window runs from midnight today to midnight 8 days on, in
+::  the store's zone (UTC when it has none). A timed span is a real
+::  instant. An all-day span is the calendar's own dates, at UTC
+::  midnight, its end exclusive. Tasks are left out. Events sort by
+::  start, then uid.
+++  next-days
+  |=  [c=calendar:cal ca=cache:cal id=@ta now=@da]
+  ^-  json
+  ::  the local days, naive, and the instants they start and end at
+  =/  lo=@da  (day-floor:rules (wall:rules zone.c now))
+  =/  hi=@da  (add lo (mul 8 ~d1))
+  =/  from=@da  (fall (place:rules zone.c lo) lo)
+  =/  to=@da  (fall (place:rules zone.c hi) hi)
+  =/  ens=(map uid:cal entry:cal)  entries:(fall (~(get by cals.c) id) fresh-cal:cal)
+  ::  a span is in [a b) when it starts in it, or is still on at a
+  =/  over
+    |=  [s=span:cal a=@da b=@da]
+    &((lth l.s b) |((gte l.s a) (gth r.s a)))
+  ::  a day wider each way: all-day spans are naive dates, and no zone
+  ::  is a day from UTC
+  =/  hits=(list [s=span:cal u=uid:cal ev=event:cal])
+    %+  murn  ~(tap in (window:cal order.ca (sub from ~d1) (add to ~d1)))
+    |=  r=ref:cal
+    ^-  (unit [s=span:cal u=uid:cal ev=event:cal])
+    =/  [cid=@ta u=uid:cal]  (unkey eid.r)
+    ?.  =(id cid)  ~
+    =/  e=(unit entry:cal)  (~(get by ens) u)
+    ?~  e  ~
+    =/  ev=event:cal  event.u.e
+    ?:  ?=(%todo -.ev)  ~
+    ?.  ?:((all-day:cal ev) (over span.r lo hi) (over span.r from to))  ~
+    `[span.r u ev]
+  =/  ms  |=(d=@da (numb:enjs:format (da-to-ms d)))
+  %-  pairs:enjs:format
+  :~  ['from' (ms from)]
+      ['to' (ms to)]
+      ['zone' s+(fall zone.c 'UTC')]
+      :-  'events'
+      :-  %a
+      %+  turn
+        %+  sort  hits
+        |=  [a=[s=span:cal u=uid:cal *] b=[s=span:cal u=uid:cal *]]
+        ?.(=(l.s.a l.s.b) (lth l.s.a l.s.b) (aor u.a u.b))
+      |=  [s=span:cal u=uid:cal ev=event:cal]
+      ^-  json
+      =/  m=meta:cal  (meta-of:cal ev)
+      %-  pairs:enjs:format
+      :~  ['uid' s+u]
+          ['title' s+(meta-str:cal m 'name')]
+          ['start' (ms l.s)]
+          ['end' (ms r.s)]
+          ['allday' b+(all-day:cal ev)]
+          ['location' s+(meta-str:cal m 'location')]
+          ::  a moved instance, <uid>#<recurrence>, is one of a series
+          ['series' b+|(!=('once' (ev-kind ev)) ?=(^ (find "#" (trip u))))]
+      ==
+  ==
 --

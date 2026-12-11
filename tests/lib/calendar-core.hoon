@@ -1005,4 +1005,170 @@
     (expect-eq !>(`~2026.11.2) !>((gm:core j 'due_ms')))
     (expect-eq !>(~) !>((gm:core (obj ~[['start_ms' s+'x']]) 'start_ms')))
   ==
+::
+::  ==  one calendar's next 8 days, as the family screen reads them
+::
+::  the store is in New York, and now is 7:00 there on 2026-12-16
+++  ny  ^-((unit @t) `'America/New_York')
+++  day16  ~2026.12.16..12.00.00
+++  kinds  |=(r=rail:tarball (~(get by kind-table:core) name.r))
+::  a once event at a New York wall moment, lasting d
+++  tev
+  |=  [n=@t at=@da d=@dr]
+  ^-  event:cal
+  [%timed [[/lib/rules %once] ~ at] ny [%dur d] [~ ~] (malt ~[['name' s+n]])]
+::  a once all-day event of some days from a date
+++  aev
+  |=  [n=@t at=@da days=@ud]
+  ^-  event:cal
+  [%allday [[/lib/rules %once] ~ at] days [~ ~] (malt ~[['name' s+n]])]
+++  en  |=([u=@t e=event:cal] ^-(entry:cal [e u '' 0 ~ ~]))
+++  store
+  |=  l=(list [id=@ta es=(list entry:cal)])
+  ^-  calendar:cal
+  =/  c=calendar:cal  (cals l)
+  c(zone ny)
+::  the cache as the nexus builds it, well past the window
+++  cache-of  |=(c=calendar:cal (inflate-all:core c kinds (add day16 ~d30)))
+++  screen
+  |=  [l=(list [id=@ta es=(list entry:cal)]) id=@ta]
+  ^-  json
+  =/  c=calendar:cal  (store l)
+  (next-days:core c (cache-of c) id day16)
+++  rows
+  |=  j=json
+  ^-  (list json)
+  ?.  ?=([%o *] j)  ~
+  =/  e=(unit json)  (~(get by p.j) 'events')
+  ?.(?=([~ %a *] e) ~ p.u.e)
+++  uids  |=(j=json (turn (rows j) |=(e=json (gs:core e 'uid'))))
+::  one event as the file should hold it
+++  row
+  |=  [u=@t n=@t l=@da r=@da all=? where=@t series=?]
+  ^-  json
+  %-  pairs:enjs:format
+  :~  ['uid' s+u]
+      ['title' s+n]
+      ['start' (numb:enjs:format (da-to-ms:cal l))]
+      ['end' (numb:enjs:format (da-to-ms:cal r))]
+      ['allday' b+all]
+      ['location' s+where]
+      ['series' b+series]
+  ==
+::  only the named calendar's events, and a uid both calendars hold
+::  comes out as that calendar's copy
+++  test-next-days-only-that-calendar
+  =/  l=(list [id=@ta es=(list entry:cal)])
+    :~  [%a ~[(en 'a1' (tev 'A one' ~2026.12.17..09.00.00 ~h1)) (en 'both' (tev 'A both' ~2026.12.18..09.00.00 ~h1))]]
+        [%b ~[(en 'b1' (tev 'B one' ~2026.12.17..10.00.00 ~h1)) (en 'both' (tev 'B both' ~2026.12.19..09.00.00 ~h1))]]
+    ==
+  ;:  weld
+    (expect-eq !>(~['a1' 'both']) !>((uids (screen l %a))))
+    (expect-eq !>(~['b1' 'both']) !>((uids (screen l %b))))
+    (expect-eq !>(~['A one' 'A both']) !>((turn (rows (screen l %a)) |=(e=json (gs:core e 'title')))))
+    (expect-eq !>(~) !>((uids (screen l %nope))))
+  ==
+::  the window is New York's days, not UTC's: the 15th at 23:30 there
+::  is past UTC midnight, and ends as the window opens
+++  test-next-days-local-window
+  =/  c=calendar:cal
+    %-  store
+    :~  :-  %a
+        :~  (en 'in' (tev 'in' ~2026.12.16..00.30.00 ~m30))
+            (en 'eve' (tev 'eve' ~2026.12.15..23.30.00 ~m30))
+            (en 'last' (tev 'last' ~2026.12.23..23.30.00 ~m30))
+            (en 'late' (tev 'late' ~2026.12.24..00.30.00 ~m30))
+    ==  ==
+  =/  j=json  (next-days:core c (cache-of c) %a day16)
+  =/  u=json  (next-days:core c(zone ~) (cache-of c(zone ~)) %a day16)
+  ;:  weld
+    (expect-eq !>(`(da-to-ms:cal ~2026.12.16..05.00.00)) !>((gn:core j 'from')))
+    (expect-eq !>(`(da-to-ms:cal ~2026.12.24..05.00.00)) !>((gn:core j 'to')))
+    (expect-eq !>('America/New_York') !>((gs:core j 'zone')))
+    %+  expect-eq
+      !>  :~  (row 'in' 'in' ~2026.12.16..05.30.00 ~2026.12.16..06.00.00 | '' |)
+              (row 'last' 'last' ~2026.12.24..04.30.00 ~2026.12.24..05.00.00 | '' |)
+          ==
+    !>((rows j))
+    ::  no zone is UTC
+    (expect-eq !>(`(da-to-ms:cal ~2026.12.16)) !>((gn:core u 'from')))
+    (expect-eq !>(`(da-to-ms:cal ~2026.12.24)) !>((gn:core u 'to')))
+    (expect-eq !>('UTC') !>((gs:core u 'zone')))
+  ==
+::  all-day events by the calendar's dates, at UTC midnight with the end
+::  exclusive. A yearly date is all-day and a series.
+++  test-next-days-allday-by-date
+  =/  j=json
+    %+  screen
+      :~  :-  %a
+          :~  (en 'day' (aev 'day' ~2026.12.16 1))
+              (en 'before' (aev 'before' ~2026.12.15 1))
+              (en 'after' (aev 'after' ~2026.12.24 1))
+              (en 'two' (aev 'two' ~2026.12.15 2))
+              (en 'bday' [%date 12 20 (malt ~[['name' s+'bday']])])
+      ==  ==
+    %a
+  %+  expect-eq
+    !>  :~  (row 'two' 'two' ~2026.12.15 ~2026.12.17 & '' |)
+            (row 'day' 'day' ~2026.12.16 ~2026.12.17 & '' |)
+            (row 'bday' 'bday' ~2026.12.20 ~2026.12.21 & '' &)
+        ==
+  !>((rows j))
+::  a weekly event twice, both a series; a once event is not; a moved
+::  instance (a # in its uid) is. Sorted by start.
+++  test-next-days-series
+  =/  wk=event:cal
+    :*  %timed
+        [[/lib/rules %every] (malt ~[['period' (numb:enjs:format 10.080)]]) ~2026.12.16..18.00.00]
+        ny  [%dur ~h1]  [~ ~]  (malt ~[['name' s+'wk']])
+    ==
+  =/  j=json
+    %+  screen
+      :~  :-  %a
+          :~  (en 'p' wk)
+              (en 'one' (tev 'one' ~2026.12.17..09.00.00 ~h1))
+              (en 'p#r' (tev 'moved' ~2026.12.18..09.00.00 ~h1))
+      ==  ==
+    %a
+  %+  expect-eq
+    !>  :~  (row 'p' 'wk' ~2026.12.16..23.00.00 ~2026.12.17..00.00.00 | '' &)
+            (row 'one' 'one' ~2026.12.17..14.00.00 ~2026.12.17..15.00.00 | '' |)
+            (row 'p#r' 'moved' ~2026.12.18..14.00.00 ~2026.12.18..15.00.00 | '' &)
+            (row 'p' 'wk' ~2026.12.23..23.00.00 ~2026.12.24..00.00.00 | '' &)
+        ==
+  !>((rows j))
+::  a task due in the window is in the cache, and not in the file
+++  test-next-days-skips-todos
+  =/  c=calendar:cal
+    %-  store
+    :~  :-  %a
+        :~  (en 'task' [%todo `~2026.12.18..15.00.00 ~ (malt ~[['name' s+'task']])])
+            (en 'one' (tev 'one' ~2026.12.17..09.00.00 ~h1))
+    ==  ==
+  =/  ca=cache:cal  (cache-of c)
+  ;:  weld
+    (expect !>((lien ~(tap in (refs-in:core order.ca)) |=(r=ref:cal =('a/task' eid.r)))))
+    (expect-eq !>(~['one']) !>((uids (next-days:core c ca %a day16))))
+  ==
+::  the title is meta's name, the location its location or ""
+++  test-next-days-title-and-location
+  =/  m=meta:cal  (malt ~[['name' s+'Swim'] ['location' s+'Hall B']])
+  =/  e=event:cal  [%timed [[/lib/rules %once] ~ ~2026.12.17..16.00.00] ny [%dur ~h1] [~ ~] m]
+  =/  j=json  (screen ~[[%a ~[(en 'swim' e) (en 'read' (tev 'Read' ~2026.12.18..16.00.00 ~h1))]]] %a)
+  %+  expect-eq
+    !>  :~  (row 'swim' 'Swim' ~2026.12.17..21.00.00 ~2026.12.17..22.00.00 | 'Hall B' |)
+            (row 'read' 'Read' ~2026.12.18..21.00.00 ~2026.12.18..22.00.00 | '' |)
+        ==
+  !>((rows j))
+::  New York's clocks go back at 06:00 UTC on 2026-11-01: midnight before
+::  is 04:00 UTC, the one after 05:00 UTC. A midnight exactly gives the
+::  next one.
+++  test-next-midnight-dst
+  ;:  weld
+    (expect-eq !>(~2026.11.1..04.00.00) !>((next-midnight:core ny ~2026.11.1..03.30.00)))
+    (expect-eq !>(~2026.11.2..05.00.00) !>((next-midnight:core ny ~2026.11.1..12.00.00)))
+    (expect-eq !>(~2026.11.2) !>((next-midnight:core ~ ~2026.11.1..12.00.00)))
+    (expect-eq !>(~2026.11.3) !>((next-midnight:core ~ ~2026.11.2)))
+    (expect-eq !>(~2026.12.17..05.00.00) !>((next-midnight:core ny ~2026.12.16..05.00.00)))
+  ==
 --
