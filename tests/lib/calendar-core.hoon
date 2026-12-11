@@ -1160,6 +1160,32 @@
             (row 'read' 'Read' ~2026.12.18..21.00.00 ~2026.12.18..22.00.00 | '' |)
         ==
   !>((rows j))
+::  a window over the end of DST is 8 days and an hour: it opens at
+::  04:00 UTC and closes at 05:00 UTC. The 6th at 23:30 there is in.
+++  test-next-days-across-dst-end
+  =/  now=@da  ~2026.10.30..12.00.00
+  =/  c=calendar:cal  (store ~[[%a ~[(en 'eve' (tev 'eve' ~2026.11.6..23.30.00 ~m30))]]])
+  =/  j=json  (next-days:core c (cache-of c) %a now)
+  ;:  weld
+    (expect-eq !>(`(da-to-ms:cal ~2026.10.30..04.00.00)) !>((gn:core j 'from')))
+    (expect-eq !>(`(da-to-ms:cal ~2026.11.7..05.00.00)) !>((gn:core j 'to')))
+    %+  expect-eq
+      !>(~[(row 'eve' 'eve' ~2026.11.7..04.30.00 ~2026.11.7..05.00.00 | '' |)])
+    !>((rows j))
+  ==
+::  events at the same instant come out by uid, alphabetically
+++  test-next-days-tie-by-uid
+  =/  at=@da  ~2026.12.17..09.00.00
+  =/  j=json
+    %+  screen
+      :~  :-  %a
+          :~  (en 'c1' (tev 'c' at ~h1))
+              (en 'a9' (tev 'a' at ~h1))
+              (en 'd0' (tev 'd' at ~h1))
+              (en 'b2' (tev 'b' at ~h1))
+      ==  ==
+    %a
+  (expect-eq !>(~['a9' 'b2' 'c1' 'd0']) !>((uids j)))
 ::  New York's clocks go back at 06:00 UTC on 2026-11-01: midnight before
 ::  is 04:00 UTC, the one after 05:00 UTC. A midnight exactly gives the
 ::  next one.
