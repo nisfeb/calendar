@@ -51,6 +51,16 @@ The occurrence index is kept up event by event: a change re-inflates only the ev
 
 Another app on the ship can read the occurrence index itself: `order.calendar-cache` in the calendar's instance, `[thru stops order]` with each occurrence under its event's UID. That shape and those keys stay as they are for such readers; the calendar keeps its own index, keyed `<calendar>/<uid>`, in `index.calendar-cache`.
 
+## The next 8 days, for another app
+
+An app that shows a few calendars, such as a wall screen, should not read the whole store: turning it into JSON holds the ship for seconds. The calendar keeps a small file for it instead. List the calendars in `next.json` in the calendar's instance, `{"calendars": ["<id>", ...]}`. It starts empty. Set it in the explorer, or with `PUT /grubbery/api/make<instance>/next.json?force=1&blot=/json`.
+
+For each listed id the ship has, the calendar keeps `next/<id>.json` beside it. It looks at the file again when the events, the occurrence index or the list change, and at midnight in the calendar's zone. It writes the file only when its content changed, so a reader is not woken for nothing. A file for an id taken off the list, or for a calendar deleted, stays and stops moving, so a reader should check that `from` is today. On a new install the first file comes once the occurrence index is built.
+
+The file holds `from`, `to`, `zone` and `events`. `from` is local midnight today and `to` is local midnight 8 days on, both in milliseconds since 1970. `zone` is the calendar's zone, or `"UTC"` when it has none. `events` is sorted by start, then by uid, and each one holds `uid`, `title`, `start`, `end`, `allday`, `location` and `series`. A timed event's `start` and `end` are real instants in milliseconds. An all-day event's are its dates at UTC midnight, with `end` exclusive, and its `allday` is true. `title` and `location` are `""` when the event has none. `series` is true for an occurrence of a repeating event, and for a moved instance of one (`<uid>#<recurrence>`). Tasks are left out.
+
+A reader peeks `/apps/shell/desks/calendar.desk/desk/data/calendar.calendar_app/next/<id>.json`. To read it, that road is the only one it needs in its weir.
+
 ## Repeats
 
 Every repeating event is an RFC 5545 RRULE (the `rrule` kind), besides a single moment (`once`) and a fixed period in minutes (`every`). The form's Daily, Weekly, Monthly and Yearly choices build one and read one back; a rule the form cannot show (an interval, an UNTIL, several month days) stays as it came and saves unchanged. The older preset kinds (`daily`, `weekly`, `monthly`, `monthly-nth`, `yearly`, and `cron` where it fires once a day) are converted on the way in: an `add-event` poke naming one still works, and a ship's stored events of those kinds are converted once when the new version starts, keeping every skip and cap in place.

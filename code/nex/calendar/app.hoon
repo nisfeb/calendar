@@ -3,6 +3,7 @@
 ::  /calendar.calendar   portable intent: config + events (poke CRUD)
 ::  /order.calendar-cache     derived index by uid, reinflated on news
 ::  /index.calendar-cache     the same keyed <calendar>/<uid>, ours
+::  /next/<id>.json      a listed calendar's next 8 days, for other apps
 ::  /main.sig            binds /apps/calendar
 ::  /requests            window.json + events.json endpoints
 ::
@@ -56,6 +57,13 @@
           [%fall %& [/ %'order.calendar-cache'] [[/ %calendar-cache] *cache:cal]]
           [%fall %& [/ %'index.calendar-cache'] [[/ %calendar-cache] *cache:cal]]
           [%fall %& [/ %'order-ver.json'] [[/ %json] [%o ~]]]
+          ::  next.json: the calendars another app reads the next 8 days
+          ::  of, {"calendars": [<id>, ...]}, set by the owner;
+          ::  /next/<id>.json: those days, one file each; next.sig: the
+          ::  fiber that keeps them
+          [%fall %& [/ %'next.json'] [[/ %json] (pairs:enjs:format ~[['calendars' [%a ~]]])]]
+          [%fall %| /next empty-dir:loader]
+          [%fall %& [/ %'next.sig'] [[/ %sig] ~]]
           ::  rise.json: per fiber, its crashes in a row and when it tries
           ::  again (+rise-later)
           [%fall %& [/ %'rise.json'] [[/ %json] [%o ~]]]
@@ -596,6 +604,40 @@
         ;<  ~  bind:m  (write-cache-ver './' ver)
         ;<  *  bind:m  (take-news:io /cal)
         $(last key, ix nix)
+          ::
+          ::  /next.sig: each calendar next.json lists, its next 8 days in
+          ::  /next/<id>.json (+next-days:core), so another app reads a
+          ::  small file and never the store. A pass on a change to the
+          ::  store, the index or the list, and at the store's midnight.
+          ::  A file is written only when it moved, so its readers are not
+          ::  woken for nothing. One for an id taken off the list stays.
+          ::
+          [~ %'next.sig']
+        ;<  ~  bind:m  (rise-later prod "calendar: the next fiber")
+        ::  the midnight an earlier run waited for is this run's too: left
+        ::  set, the kernel would set it twice, and it would wake twice
+        ;<  ~  bind:m  (cancel-timer:io /tick)
+        ;<  *  bind:m  (keep:io /cal (cord-to-road:tarball './calendar.calendar') ~)
+        ;<  *  bind:m  (keep:io /ix (cord-to-road:tarball './index.calendar-cache') ~)
+        ;<  *  bind:m  (keep:io /cfg (cord-to-road:tarball './next.json') ~)
+        |-
+        ;<  cfg=json  bind:m  (read-json-grub './' 'next.json')
+        ::  nothing listed, as on most ships: no pass, and no timer
+        ?:  =(~ (arr:gcal cfg 'calendars'))
+          ;<  *  bind:m  (take-any ~[/cal /ix /cfg])
+          $
+        ;<  c=calendar:cal  bind:m  (read-cal './')
+        ;<  ca=cache:cal  bind:m  (read-cache './')
+        ;<  now=@da  bind:m  get-time:io
+        ;<  ~  bind:m  (next-pass c ca cfg now)
+        ::  a zone pytz does not know crashes +place: midnight in UTC then
+        =/  wake=@da
+          %+  fall  (mole |.((next-midnight:core zone.c now)))
+          (next-midnight:core ~ now)
+        ;<  ~  bind:m  (set-timer:io /tick wake)
+        ;<  *  bind:m  (take-any ~[/cal /ix /cfg])
+        ;<  ~  bind:m  (cancel-timer:io /tick)
+        $
           ::
           ::  /google.sig: the sync fiber, every backend (Google, followed
           ::  CalDAV calendars, sharing both ways)
@@ -1678,6 +1720,38 @@
   ^-  form:m
   ;<  vw=view:nexus  bind:m  (peek:io (grub-road pre 'calendar.calendar') ~)
   (pure:m (cal-of vw))
+::  +next-pass: each calendar next.json lists that the store has, its
+::  next 8 days into /next/<id>.json when they moved. A calendar is left
+::  as it was, not written short, when the index does not reach the
+::  window's end yet (before its first build) or the zone is one pytz
+::  does not know (+place crashes on it).
+++  next-pass
+  |=  [c=calendar:cal ca=cache:cal cfg=json now=@da]
+  =/  m  (fiber:fiber:nexus ,~)
+  ^-  form:m
+  =/  ids=(list @ta)
+    %+  murn  (arr:gcal cfg 'calendars')
+    |=  j=json
+    ^-  (unit @ta)
+    ?.  ?=([%s *] j)  ~
+    =/  id=@ta  (crip (trip p.j))
+    ?.((~(has by cals.c) id) ~ `id)
+  |-
+  ?~  ids  (pure:m ~)
+  =/  got=(unit [to=@da j=json =road:tarball])
+    %-  mole  |.
+    =/  j=json  (next-days:core c ca i.ids now)
+    :+  (ms-to-da (need (gn j 'to')))  j
+    (cord-to-road:tarball (crip "./next/{(trip i.ids)}.json"))
+  ?~  got  $(ids t.ids)
+  ?:  (lth thru.ca to.u.got)  $(ids t.ids)
+  ;<  cur=(unit view:nexus)  bind:m  (peek-soft:io road.u.got ~)
+  =/  have=(unit json)
+    ?.  ?=([~ %file *] cur)  ~
+    (mole |.(!<(json (need-vase:tarball sang.u.cur))))
+  ?:  =(`j.u.got have)  $(ids t.ids)
+  ;<  ~  bind:m  (over:io road.u.got [[/ %json] j.u.got])
+  $(ids t.ids)
 ++  put-ev  put-ev:core
 ++  put-ev-in  put-ev-in:core
 ++  target-of  target-of:core
