@@ -2764,7 +2764,7 @@
   ;<  ~  bind:m
     ?:  timer  (unfault './' 'road/behn')
     %:  fault  './'  'road/behn'  %error  |
-      "the timer road /sys/behn/ is refused, so reminders and syncing are stopped"
+      "the timer road /sys/behn/ is refused, so reminders, syncing and the next-days files are stopped"
       "grant it at /apps/grubbery/permits, then reload the calendar"
     ==
   ::  a key an older version wrote
