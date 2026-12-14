@@ -109,177 +109,330 @@
       <div id="modal" role="dialog" aria-modal="true" aria-labelledby="modal-title">
         <div id="modal-header">
           <span id="modal-title">New Event</span>
-          <button id="modal-close" class="nav-btn">Close</button>
+          <button type="button" id="modal-close" class="modal-x" title="Close" aria-label="Close">
+            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+          </button>
         </div>
-        <div id="edit-scope">
-          <label class="f" id="lbl-scope">Apply to</label>
-          <div id="scope-opts" role="radiogroup" aria-labelledby="lbl-scope">
-            <label><input type="radio" name="scope" value="all" checked> All events</label>
-            <label><input type="radio" name="scope" value="following"> This and following</label>
-            <label><input type="radio" name="scope" value="only"> Only this one</label>
+        <div id="modal-body">
+          <div id="edit-scope">
+            <span class="scope-lbl" id="lbl-scope">Apply to</span>
+            <div id="scope-opts" role="radiogroup" aria-labelledby="lbl-scope">
+              <label><input type="radio" name="scope" value="all" checked> All events</label>
+              <label><input type="radio" name="scope" value="following"> This &amp; following</label>
+              <label><input type="radio" name="scope" value="only"> Only this one</label>
+            </div>
           </div>
-        </div>
-        <label class="f" for="f-name">Name</label>
-        <input id="f-name" type="text">
-        <div id="cat-seg">
-          <button type="button" class="seg-btn on" data-cat="timed">Timed</button>
-          <button type="button" class="seg-btn" data-cat="allday">All day</button>
-          <button type="button" class="seg-btn" data-cat="date">Birthday</button>
-          <button type="button" class="seg-btn" data-cat="todo">Task</button>
+
+          <div class="g-hero">
+            <label class="sr-only" for="f-name">Title</label>
+            <input id="f-name" type="text" placeholder="Add title" autocomplete="off">
+            <div id="cat-seg" role="tablist" aria-label="Item type">
+              <button type="button" class="seg-btn on" data-tab="event" data-cat="timed">Event</button>
+              <button type="button" class="seg-btn" data-tab="todo" data-cat="todo">Task</button>
+              <button type="button" class="seg-btn" data-tab="date" data-cat="date">Birthday</button>
+            </div>
+          </div>
+
+          <!-- task (%todo): due date, priority, done -->
+          <div class="g-row df">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+            </div>
+            <div class="g-main">
+              <div class="nth-row">
+                <div>
+                  <label class="f-sub" for="f-due">Due date</label>
+                  <input id="f-due" type="date">
+                </div>
+                <div>
+                  <label class="f-sub" for="f-pri">Priority</label>
+                  <select id="f-pri">
+                    <option value="0">None</option>
+                    <option value="1">High</option>
+                    <option value="5">Medium</option>
+                    <option value="9">Low</option>
+                  </select>
+                </div>
+                <div class="chk-col">
+                  <label class="f-sub" for="f-done">Status</label>
+                  <label class="chk-pill"><input id="f-done" type="checkbox"> Done</label>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- birthday (%date): month + day -->
+          <div class="g-row bf">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </div>
+            <div class="g-main">
+              <div class="nth-row">
+                <div>
+                  <label class="f-sub" for="f-bmonth">Month</label>
+                  <select id="f-bmonth"></select>
+                </div>
+                <div>
+                  <label class="f-sub" for="f-bday">Day</label>
+                  <input id="f-bday" type="number" min="1" max="31" value="1">
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- timed / allday: date, time, all-day, recurrence, timezone -->
+          <div class="g-row rc">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"/><polyline points="12 7 12 12 15 15"/></svg>
+            </div>
+            <div class="g-main">
+              <div class="dt-strip">
+                <label class="sr-only" id="lbl-start" for="f-date">Date</label>
+                <input id="f-date" type="date" aria-labelledby="lbl-start">
+                <span class="dt-time-wrap tf">
+                  <label class="sr-only" id="lbl-time" for="f-time">Start time</label>
+                  <input id="f-time" type="time" value="09:00" aria-labelledby="lbl-time">
+                  <span class="dt-dash" aria-hidden="true">–</span>
+                  <label class="sr-only" for="f-end-time">End time</label>
+                  <input id="f-end-time" type="time" value="10:00" aria-label="End time">
+                  <button type="button" id="f-dur-btn" class="pill-btn" title="Edit duration in minutes">1h</button>
+                </span>
+                <span class="dt-allday-wrap af">
+                  <span class="dt-dash" aria-hidden="true">–</span>
+                  <label class="sr-only" for="f-end-date">End date</label>
+                  <input id="f-end-date" type="date" aria-label="End date">
+                  <span id="f-days-badge" class="dur-hint"></span>
+                  <label class="sr-only" for="f-days-n">Days</label>
+                  <input id="f-days-n" type="number" min="1" value="1" class="sr-only" tabindex="-1">
+                </span>
+              </div>
+              <div class="tf">
+                <div id="f-dur-row" class="inline-sub hidden">
+                  <label class="f-sub" for="f-dur">Duration (minutes — 0 for an instant)</label>
+                  <input id="f-dur" type="number" min="0" value="60">
+                </div>
+              </div>
+              <div class="dt-meta">
+                <label class="chk-pill"><input id="f-allday" type="checkbox"> All day</label>
+                <label class="sr-only" for="f-kind">Repeats</label>
+                <select id="f-kind" class="pill-sel" aria-label="Repeats">
+                  <option value="once">Does not repeat</option>
+                  <option value="daily">Daily</option>
+                  <option value="weekly">Weekly</option>
+                  <option value="monthly">Monthly (day)</option>
+                  <option value="monthly-nth">Monthly (weekday)</option>
+                  <option value="yearly">Annually</option>
+                  <option value="every">Every N minutes</option>
+                </select>
+                <button type="button" id="f-zone-btn" class="pill-btn tf" title="Change timezone">Time zone</button>
+              </div>
+              <div class="tf">
+                <div id="f-zone-wrap" class="inline-sub hidden">
+                  <label class="f-sub" for="f-zone">Timezone</label>
+                  <select id="f-zone"></select>
+                </div>
+              </div>
+              <div class="rp repeat-card">
+                <div class="wf">
+                  <label class="f-sub" id="lbl-days">Repeat on</label>
+                  <div id="f-days" role="group" aria-labelledby="lbl-days"></div>
+                </div>
+                <div class="mf">
+                  <label class="f-sub" for="f-day">Day of the month (1–31)</label>
+                  <input id="f-day" type="number" min="1" max="31" value="1">
+                </div>
+                <div class="nf nth-row">
+                  <div>
+                    <label class="f-sub" for="f-ord">On the</label>
+                    <select id="f-ord">
+                      <option value="first">First</option>
+                      <option value="second">Second</option>
+                      <option value="third">Third</option>
+                      <option value="fourth">Fourth</option>
+                      <option value="last">Last</option>
+                    </select>
+                  </div>
+                  <div>
+                    <label class="f-sub" for="f-dow">Weekday</label>
+                    <select id="f-dow"></select>
+                  </div>
+                </div>
+                <div class="yf nth-row">
+                  <div>
+                    <label class="f-sub" for="f-month">Month</label>
+                    <select id="f-month"></select>
+                  </div>
+                  <div>
+                    <label class="f-sub" for="f-yday">Day</label>
+                    <input id="f-yday" type="number" min="1" max="31" value="1">
+                  </div>
+                </div>
+                <div class="ef">
+                  <label class="f-sub" for="f-period">Repeat every (minutes)</label>
+                  <input id="f-period" type="number" min="1" value="60">
+                </div>
+                <div class="nth-row repeat-ends">
+                  <div>
+                    <label class="f-sub" for="f-count">Ends after (0 = never)</label>
+                    <input id="f-count" type="number" min="0" step="1" value="0">
+                  </div>
+                  <div>
+                    <label class="f-sub" for="f-until">Or ends by date</label>
+                    <input id="f-until" type="date">
+                  </div>
+                </div>
+                <div id="kind-hint"></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 1-click video conferencing (Trunk/Groundwire call or Google Meet) -->
+          <div class="g-row tf">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+            </div>
+            <div class="g-main">
+              <div id="f-call-ui">
+                <div id="f-call-none">
+                  <div class="call-btns">
+                    <button type="button" id="f-call-talon" class="call-btn primary" title="Create a shareable Trunk / Groundwire browser call link">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polygon points="23 7 16 12 23 17 23 7"/><rect x="1" y="5" width="15" height="14" rx="2"/></svg>
+                      <span>Add Trunk call</span>
+                    </button>
+                    <button type="button" id="f-call-meet" class="call-btn secondary" title="Add Google Meet video conferencing (requires a Google-linked calendar)">
+                      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 10l5-3v10l-5-3"/><rect x="2" y="6" width="13" height="12" rx="2"/></svg>
+                      <span>Add Google Meet</span>
+                    </button>
+                    <button type="button" id="f-call-restore" class="call-btn ghost hidden">Restore link</button>
+                  </div>
+                  <div id="f-call-hint" class="call-hint"></div>
+                </div>
+                <div id="f-call-card" class="call-card hidden">
+                  <div class="call-card-body">
+                    <div id="f-call-provider" class="call-provider"></div>
+                    <a id="f-call-link" class="call-link hidden" target="_blank" rel="noopener noreferrer"></a>
+                    <div id="f-call-sub" class="call-sub"></div>
+                  </div>
+                  <div class="call-card-acts">
+                    <button type="button" id="f-call-copy" class="call-icon-btn hidden" title="Copy meeting link" aria-label="Copy meeting link">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                    </button>
+                    <button type="button" id="f-call-remove" class="call-icon-btn" title="Remove video call" aria-label="Remove video call">
+                      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+                    </button>
+                  </div>
+                </div>
+              </div>
+              <label class="sr-only" for="f-call">Video call</label>
+              <select id="f-call" class="sr-only" tabindex="-1" aria-hidden="true">
+                <option value="">None</option>
+                <option value="talon">Talon call (a link anyone can open)</option>
+                <option value="meet">Google Meet (a Google calendar's events)</option>
+                <option value="keep">Keep the current link</option>
+              </select>
+            </div>
+          </div>
+
+          <!-- guests -->
+          <div class="g-row rc">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M23 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+            </div>
+            <div class="g-main">
+              <label class="sr-only" for="f-guests">Guests</label>
+              <input id="f-guests" type="text" placeholder="Add guests (emails or ~ships)">
+              <div id="f-guests-pills" class="guest-pills"></div>
+            </div>
+          </div>
+
+          <!-- location -->
+          <div class="g-row rc">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0 1 18 0z"/><circle cx="12" cy="10" r="3"/></svg>
+            </div>
+            <div class="g-main">
+              <label class="sr-only" for="f-loc">Location</label>
+              <input id="f-loc" type="text" placeholder="Add location">
+            </div>
+          </div>
+
+          <!-- description / note -->
+          <div class="g-row">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><line x1="4" y1="6" x2="20" y2="6"/><line x1="4" y1="12" x2="20" y2="12"/><line x1="4" y1="18" x2="14" y2="18"/></svg>
+            </div>
+            <div class="g-main">
+              <label class="sr-only" for="f-note">Description</label>
+              <textarea id="f-note" rows="2" placeholder="Add description"></textarea>
+            </div>
+          </div>
+
+          <!-- calendar & color -->
+          <div class="g-row">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="18" rx="2"/><line x1="16" y1="2" x2="16" y2="6"/><line x1="8" y1="2" x2="8" y2="6"/><line x1="3" y1="10" x2="21" y2="10"/></svg>
+            </div>
+            <div class="g-main">
+              <div class="cal-pick-row">
+                <label class="sr-only" for="f-cal">Calendar</label>
+                <select id="f-cal"></select>
+                <label class="color-swatch" title="Event color">
+                  <span class="sr-only">Color</span>
+                  <input id="f-color" type="color" value="#4a6a8a">
+                </label>
+              </div>
+            </div>
+          </div>
+
+          <!-- reminders -->
+          <div class="g-row">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M18 8A6 6 0 0 0 6 8c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+            </div>
+            <div class="g-main">
+              <span class="sr-only" id="lbl-alarms">Reminders</span>
+              <div id="f-alarms" role="list" aria-labelledby="lbl-alarms"></div>
+              <div class="nth-row alarm-add-row">
+                <div>
+                  <select id="f-alarm-add" aria-label="Add a reminder">
+                    <option value="">Add notification…</option>
+                    <option value="before:0">At the time</option>
+                    <option value="before:300">5 minutes before</option>
+                    <option value="before:600">10 minutes before</option>
+                    <option value="before:900">15 minutes before</option>
+                    <option value="before:1800">30 minutes before</option>
+                    <option value="before:3600">1 hour before</option>
+                    <option value="before:7200">2 hours before</option>
+                    <option value="before:86400">1 day before</option>
+                    <option value="before:172800">2 days before</option>
+                    <option value="before:604800">1 week before</option>
+                    <option value="morning">The morning of (9:00)</option>
+                    <option value="custom">Minutes before…</option>
+                    <option value="at">At a date and time…</option>
+                  </select>
+                </div>
+                <div id="f-alarm-custom" class="hidden"><label class="f-sub" for="f-alarm-min">Minutes before</label><input id="f-alarm-min" type="number" min="0" step="1" value="45"></div>
+                <div id="f-alarm-when" class="hidden"><label class="f-sub" for="f-alarm-at">When</label><input id="f-alarm-at" type="datetime-local"></div>
+                <div id="f-alarm-go" class="hidden"><label class="f-sub">&nbsp;</label><button type="button" id="f-alarm-ok" class="nav-btn">Add</button></div>
+              </div>
+            </div>
+          </div>
+
+          <!-- tags -->
+          <div class="g-row">
+            <div class="g-ico" aria-hidden="true">
+              <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"/><line x1="7" y1="7" x2="7.01" y2="7"/></svg>
+            </div>
+            <div class="g-main">
+              <label class="sr-only" for="f-tags">Tags</label>
+              <input id="f-tags" type="text" placeholder="Add tags (work, family)">
+            </div>
+          </div>
         </div>
 
-        <!-- task (%todo): an optional due date, done or not -->
-        <div class="df nth-row">
-          <div>
-            <label class="f" for="f-due">Due (optional)</label>
-            <input id="f-due" type="date">
-          </div>
-          <div>
-            <label class="f" for="f-pri">Priority</label>
-            <select id="f-pri">
-              <option value="0">None</option>
-              <option value="1">High</option>
-              <option value="5">Medium</option>
-              <option value="9">Low</option>
-            </select>
-          </div>
-          <div>
-            <label class="f" for="f-done">Status</label>
-            <label class="chk"><input id="f-done" type="checkbox"> Done</label>
-          </div>
-        </div>
-
-        <!-- birthday (%date): month + day only -->
-        <div class="bf nth-row">
-          <div>
-            <label class="f" for="f-bmonth">Month</label>
-            <select id="f-bmonth"></select>
-          </div>
-          <div>
-            <label class="f" for="f-bday">Day</label>
-            <input id="f-bday" type="number" min="1" max="31" value="1">
-          </div>
-        </div>
-
-        <!-- timed / allday: a recurrence -->
-        <label class="f rc" for="f-kind">Repeats</label>
-        <select id="f-kind" class="rc">
-          <option value="once">Never — one time only</option>
-          <option value="daily">Daily</option>
-          <option value="weekly" selected>Weekly, on chosen days</option>
-          <option value="monthly">Monthly, on a day number</option>
-          <option value="monthly-nth">Monthly, on the Nth weekday</option>
-          <option value="yearly">Yearly, on a date</option>
-          <option value="every">Every N minutes</option>
-        </select>
-        <div id="kind-hint" class="rc"></div>
-        <div class="nth-row rc">
-          <div>
-            <label class="f" id="lbl-start" for="f-date">Starting from</label>
-            <input id="f-date" type="date">
-          </div>
-          <div class="tf">
-            <label class="f" id="lbl-time" for="f-time">At time</label>
-            <input id="f-time" type="time" value="09:00">
-          </div>
-          <div class="af">
-            <label class="f" for="f-days-n">For (days)</label>
-            <input id="f-days-n" type="number" min="1" value="1">
-          </div>
-        </div>
-        <label class="f wf" id="lbl-days">On these days</label>
-        <div id="f-days" class="wf" role="group" aria-labelledby="lbl-days"></div>
-        <label class="f mf" for="f-day">Day of the month (1–31)</label>
-        <input id="f-day" type="number" min="1" max="31" value="1" class="mf">
-        <div class="nf nth-row">
-          <div>
-            <label class="f" for="f-ord">On the</label>
-            <select id="f-ord">
-              <option value="first">First</option>
-              <option value="second">Second</option>
-              <option value="third">Third</option>
-              <option value="fourth">Fourth</option>
-              <option value="last">Last</option>
-            </select>
-          </div>
-          <div>
-            <label class="f" for="f-dow">Weekday</label>
-            <select id="f-dow"></select>
-          </div>
-        </div>
-        <div class="yf nth-row">
-          <div>
-            <label class="f" for="f-month">Month</label>
-            <select id="f-month"></select>
-          </div>
-          <div>
-            <label class="f" for="f-yday">Day</label>
-            <input id="f-yday" type="number" min="1" max="31" value="1">
-          </div>
-        </div>
-        <label class="f ef" for="f-period">Repeat every (minutes)</label>
-        <input id="f-period" type="number" min="1" value="60" class="ef">
-        <div class="rp nth-row">
-          <div>
-            <label class="f" for="f-count">Ends after (0 = never)</label>
-            <input id="f-count" type="number" min="0" step="1" value="0">
-          </div>
-          <div>
-            <label class="f" for="f-until">Or ends by date</label>
-            <input id="f-until" type="date">
-          </div>
-        </div>
-        <label class="f tf" for="f-dur">Duration (minutes — 0 for an instant)</label>
-        <input id="f-dur" type="number" min="0" value="60" class="tf">
-        <label class="f tf" for="f-zone">Timezone</label>
-        <select id="f-zone" class="tf"></select>
-        <label class="f" id="lbl-alarms">Reminders</label>
-        <div id="f-alarms" role="list" aria-labelledby="lbl-alarms"></div>
-        <div class="nth-row">
-          <div>
-            <select id="f-alarm-add" aria-label="Add a reminder">
-              <option value="">Add a reminder…</option>
-              <option value="before:0">At the time</option>
-              <option value="before:300">5 minutes before</option>
-              <option value="before:600">10 minutes before</option>
-              <option value="before:900">15 minutes before</option>
-              <option value="before:1800">30 minutes before</option>
-              <option value="before:3600">1 hour before</option>
-              <option value="before:7200">2 hours before</option>
-              <option value="before:86400">1 day before</option>
-              <option value="before:172800">2 days before</option>
-              <option value="before:604800">1 week before</option>
-              <option value="morning">The morning of (9:00)</option>
-              <option value="custom">Minutes before…</option>
-              <option value="at">At a date and time…</option>
-            </select>
-          </div>
-          <div id="f-alarm-custom" class="hidden"><label class="f" for="f-alarm-min">Minutes before</label><input id="f-alarm-min" type="number" min="0" step="1" value="45"></div>
-          <div id="f-alarm-when" class="hidden"><label class="f" for="f-alarm-at">When</label><input id="f-alarm-at" type="datetime-local"></div>
-          <div id="f-alarm-go" class="hidden"><label class="f">&nbsp;</label><button type="button" id="f-alarm-ok" class="nav-btn">Add</button></div>
-        </div>
-        <label class="f rc" for="f-loc">Location</label>
-        <input id="f-loc" type="text" class="rc">
-        <label class="f rc" for="f-guests">Guests (emails or ships, comma separated)</label>
-        <input id="f-guests" type="text" class="rc" placeholder="ana@example.com, ~sampel-palnet">
-        <label class="f tf" for="f-call">Video call</label>
-        <select id="f-call" class="tf">
-          <option value="">None</option>
-          <option value="talon">Talon call (a link anyone can open)</option>
-          <option value="meet">Google Meet (a Google calendar's events)</option>
-          <option value="keep">Keep the current link</option>
-        </select>
-        <label class="f" for="f-note">Note</label>
-        <textarea id="f-note" rows="3"></textarea>
-        <label class="f" for="f-cal">Calendar</label>
-        <select id="f-cal"></select>
-        <label class="f" for="f-tags">Tags (comma separated)</label>
-        <input id="f-tags" type="text" placeholder="work, family">
-        <label class="f" for="f-color">Color</label>
-        <input id="f-color" type="color" value="#4a6a8a">
         <div id="modal-foot">
-          <span id="f-status"></span>
-          <button id="f-save" class="nav-btn">Save</button>
+          <span id="f-status" role="status" aria-live="polite"></span>
+          <button type="button" id="f-save" class="save-btn">Save</button>
         </div>
       </div>
     </div>
