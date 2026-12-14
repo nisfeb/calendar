@@ -140,6 +140,7 @@ function loadCals() {
       [sel, tsel, isel].forEach(function(el, i) {
         el.value = CALS[kept[i]] && !CALS[kept[i]].readonly ? kept[i] : 'default';
       });
+      syncCallPrompt();
     })
     .catch(function() {});
   // the views wait on this: a request that never answers holds them 4 s,
@@ -332,6 +333,30 @@ function ink(c) {
 // link or gains a second one
 function dropJoinLine(note) {
   return (note || '').replace(/[\r\n]*^Join the call in any browser: https?:\/\/\S+$/gm, '').replace(/^[\r\n]+/, '');
+}
+
+// when Google Meet is chosen in the event dialog, explain what is
+// missing (and link into Google setup when the account or a linked
+// calendar is not ready) instead of silently doing nothing
+function googleMeetPrompt(cat, call, calId, cals, google) {
+  if (cat !== 'timed' || call !== 'meet') return null;
+  var map = cals || {};
+  var sel = calId ? map[calId] : null;
+  var selGoogle = !!(sel && sel.kind === 'google' && !sel.readonly);
+  var hasGoogle = Object.keys(map).some(function(id) {
+    var c = map[id];
+    return !!(c && c.kind === 'google' && !c.readonly);
+  });
+  if ((google && !google.connected) || (!google && !hasGoogle)) {
+    return { kind: 'connect', text: 'Google Meet requires a connected Google account.', action: 'Connect Google account' };
+  }
+  if (!hasGoogle) {
+    return { kind: 'link', text: 'Google Meet needs a linked Google calendar.', action: 'Link a Google calendar' };
+  }
+  if (!selGoogle) {
+    return { kind: 'pick-cal', text: 'Choose a linked Google calendar below to add a Google Meet.', action: '' };
+  }
+  return null;
 }
 
 // ---- shared chrome ------------------------------------------------
@@ -1171,12 +1196,12 @@ taskSave.onclick = function() {
 };
 document.getElementById('task-name').addEventListener('keydown', function(e) { if (e.key === 'Enter') taskSave.onclick(); });
 
-// Escape closes whatever is open: the popover, then a modal
+// Escape closes whatever is open: the popover, then settings, then the form
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
   if (!pop.classList.contains('hidden')) { hidePop(); return; }
-  if (back.classList.contains('open')) closeModal(true);
-  else if (settingsBack.classList.contains('open')) closeSettings();
+  if (settingsBack.classList.contains('open')) closeSettings();
+  else if (back.classList.contains('open')) closeModal(true);
 });
 
 document.addEventListener('keydown', function(e) {
@@ -1270,6 +1295,7 @@ function syncFields() {
   document.getElementById('kind-hint').textContent = KIND_HINT[k] || '';
   document.getElementById('lbl-start').textContent =
     (k === 'once') ? 'Date & time' : 'Starting from';
+  syncCallPrompt();
 }
 kindSel.onchange = syncFields;
 
@@ -1555,8 +1581,19 @@ function loadGoogle() {
       document.getElementById('google-setup').open = !g.client_id;
       if (g.connected) loadGoogleCalendars(linked);
       else document.getElementById('google-list').innerHTML = '';
+      syncCallPrompt();
     })
-    .catch(function() { googleSettings = null; st.textContent = 'Could not read Google settings. Check your ship login and Calendar permits, then reopen Settings.'; });
+    .catch(function() { googleSettings = null; st.textContent = 'Could not read Google settings. Check your ship login and Calendar permits, then reopen Settings.'; syncCallPrompt(); });
+}
+
+var googleStatusPending = null;
+function loadGoogleStatus() {
+  if (googleStatusPending) return googleStatusPending;
+  googleStatusPending = getJSON('/google.json')
+    .then(function(g) { googleSettings = g; syncCallPrompt(); })
+    .catch(function() {})
+    .then(function() { googleStatusPending = null; });
+  return googleStatusPending;
 }
 
 // the conflict log (every backend writes it): what the other side won
@@ -1713,7 +1750,14 @@ document.getElementById('google-copy-redirect').onclick = function() {
     .then(function() { msg.textContent = 'Redirect URI copied. Paste it under Authorized redirect URIs in Google Cloud.'; })
     .catch(function() { msg.textContent = 'Clipboard unavailable. Select and copy the redirect URI shown above.'; });
 };
-function openGoogleSettings() { openSettings(); document.getElementById('google-sect').open = true; document.getElementById('google-sect').scrollIntoView(); }
+function openGoogleSettings() {
+  openSettings();
+  var sect = document.getElementById('google-sect');
+  sect.open = true;
+  var setup = document.getElementById('google-setup');
+  if (setup && !(googleSettings && googleSettings.client_id)) setup.open = true;
+  sect.scrollIntoView();
+}
 if (new URLSearchParams(location.search).get('google') === 'connected' || location.hash === '#google') { setTimeout(openGoogleSettings, 500); }
 window.addEventListener('hashchange', function() { if (location.hash === '#google') openGoogleSettings(); });
 
@@ -1776,7 +1820,10 @@ function closeSettings() {
   var inside = document.activeElement && settingsBack.contains(document.activeElement);
   if (inside) document.activeElement.blur();
   settingsBack.classList.remove('open'); loadCals(); refresh();
-  if (inside && settingsOpener && document.contains(settingsOpener)) settingsOpener.focus();
+  if (inside && settingsOpener && document.contains(settingsOpener)) {
+    if (settingsOpener.offsetParent !== null) settingsOpener.focus();
+    else if (back.classList.contains('open') && fCall) fCall.focus();
+  }
 }
 document.getElementById('settings-btn').onclick = openSettings;
 document.getElementById('settings-close').onclick = closeSettings;
@@ -2160,14 +2207,47 @@ var fCal = document.getElementById('f-cal');
 fColor.addEventListener('input', function() { colorTouched = true; });
 fCal.addEventListener('change', function() {
   if (!colorTouched && !(editCtx && editCtx.meta.color)) fColor.value = hex6(calColor(fCal.value));
+  syncCallPrompt();
 });
 
 // the video call select: Keep only while the event has a link, a call
 // asked for and not made yet shows as asked
+var fCall = document.getElementById('f-call');
+var fCallPrompt = document.getElementById('f-call-prompt');
+var fCallPromptText = document.getElementById('f-call-prompt-text');
+var fCallConnect = document.getElementById('f-call-connect');
+function syncCallPrompt() {
+  if (!fCall || !fCallPrompt) return;
+  var p = googleMeetPrompt(cat, fCall.value, fCal.value, CALS, googleSettings);
+  if (!p) {
+    fCallPrompt.classList.add('hidden');
+    fCallPromptText.textContent = '';
+    fCallConnect.textContent = '';
+    fCallConnect.classList.add('hidden');
+    return;
+  }
+  fCallPromptText.textContent = p.text;
+  if (p.action) {
+    fCallConnect.textContent = p.action;
+    fCallConnect.classList.remove('hidden');
+  } else {
+    fCallConnect.textContent = '';
+    fCallConnect.classList.add('hidden');
+  }
+  fCallPrompt.classList.remove('hidden');
+}
+fCall.addEventListener('change', function() {
+  if (fCall.value === 'meet' && !googleSettings) loadGoogleStatus();
+  syncCallPrompt();
+});
+fCallConnect.addEventListener('click', function(e) {
+  e.preventDefault();
+  openGoogleSettings();
+});
 function setCallSelect(m) {
-  var sel = document.getElementById('f-call');
-  sel.querySelector('option[value="keep"]').hidden = !m.conference;
-  sel.value = m.conference ? 'keep' : (m.call || '');
+  fCall.querySelector('option[value="keep"]').hidden = !m.conference;
+  fCall.value = m.conference ? 'keep' : (m.call || '');
+  syncCallPrompt();
 }
 
 // the priority select: None, High, Medium, Low, plus the task's own number
@@ -2505,10 +2585,22 @@ fSave.onclick = function() {
   // a call asked for: the calendar's sync makes it (Google makes a Meet on
   // the push, trunk a Talon call's link). Keep leaves the link the event
   // has; any other choice drops it, and a Talon room with it
-  var call = document.getElementById('f-call').value;
+  var call = fCall.value;
   if (cat === 'timed' && call !== 'keep') {
     if (call === 'meet' && !(CALS[fCal.value] && CALS[fCal.value].kind === 'google')) {
-      st.textContent = 'Google Meet needs a calendar linked to Google'; return;
+      syncCallPrompt();
+      var mp = googleMeetPrompt(cat, call, fCal.value, CALS, googleSettings);
+      if (mp && mp.action) {
+        st.textContent = mp.text + ' ';
+        var link = document.createElement('a');
+        link.href = '#google';
+        link.textContent = mp.action;
+        link.onclick = function(e) { e.preventDefault(); openGoogleSettings(); };
+        st.appendChild(link);
+      } else {
+        st.textContent = 'Google Meet needs a calendar linked to Google';
+      }
+      return;
     }
     if (call) meta.call = call; else delete meta.call;
     delete meta.conference; delete meta.talon_room;
@@ -2709,6 +2801,7 @@ getJSON('/config.json')
     document.title = CFG.title;
     loadZones();
     loadCals();
+    loadGoogleStatus();
     boot();
   })
   .catch(boot);
