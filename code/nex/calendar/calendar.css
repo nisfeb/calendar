@@ -87,7 +87,7 @@ body { font-family: -apple-system, system-ui, sans-serif; background: #111; colo
 .blk { position: absolute; border-radius: 7px; color: #fff; font-size: 11px; padding: 2px 5px; overflow: hidden; cursor: pointer; border: 1px solid rgba(0,0,0,0.35); }
 .blk:hover { filter: brightness(1.25); z-index: 6; }
 .blk .blk-time { font-size: 9px; opacity: 0.8; }
-.blk.draggable { cursor: grab; touch-action: pan-y; }
+.blk.draggable { cursor: grab; touch-action: pan-y; -webkit-touch-callout: none; }
 .blk.dragging-src { opacity: 0.3; pointer-events: none; }
 .blk-ghost { position: absolute; left: 2px; right: 2px; border-radius: 7px; font-size: 11px; padding: 2px 5px; overflow: hidden; pointer-events: none; z-index: 20; border: 1px solid rgba(255,255,255,0.25); outline: 2px solid #60a5fa; box-shadow: 0 6px 20px rgba(0,0,0,0.55); opacity: 0.94; }
 .blk-ghost .blk-time { font-size: 9px; opacity: 0.9; font-weight: 600; }

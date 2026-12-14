@@ -378,19 +378,22 @@ function makeEl(tag, id = '') {
     setAttribute(k, v) { el.attrs[k] = String(v); },
     getBoundingClientRect() { return el.rect; },
     focus() { el.focused = true; },
-    addEventListener(type, fn) {
+    addEventListener(type, fn, opts) {
       if (!listeners.has(type)) listeners.set(type, []);
-      listeners.get(type).push(fn);
+      listeners.get(type).push({ fn, opts });
     },
     removeEventListener(type, fn) {
       const arr = listeners.get(type);
       if (!arr) return;
-      const i = arr.indexOf(fn);
+      const i = arr.findIndex(entry => entry.fn === fn);
       if (i >= 0) arr.splice(i, 1);
+    },
+    getListeners(type) {
+      return (listeners.get(type) || []).slice();
     },
     dispatch(type, evt = {}) {
       const arr = (listeners.get(type) || []).slice();
-      arr.forEach(fn => fn(evt));
+      arr.forEach(entry => entry.fn(evt));
       if (type === 'click' && typeof el.onclick === 'function') el.onclick(evt);
     },
     querySelector(sel) {
@@ -434,6 +437,8 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
   const modals = [];
   const fetched = [];
   let afterChangeCount = 0;
+  let nextTimerId = 1;
+  const timers = new Map();
 
   const win = {
     addEventListener(type, fn) {
@@ -460,7 +465,12 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
 
   const ctx = vm.createContext({
     Intl, Date, Math, Promise,
-    setTimeout: () => 1, clearTimeout: () => {},
+    setTimeout: (fn, ms) => {
+      const id = nextTimerId++;
+      timers.set(id, { fn, ms });
+      return id;
+    },
+    clearTimeout: id => { timers.delete(id); },
     setInterval: () => 1, clearInterval: () => {},
     window: win,
     document: doc,
@@ -544,6 +554,14 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
   return {
     ctx, win, doc, getEl, layoutCols, pokes, toasts, pops, modals, fetched,
     getAfterChangeCount: () => afterChangeCount,
+    runTimers(maxMs = Infinity) {
+      for (const [id, entry] of [...timers.entries()]) {
+        if ((entry.ms || 0) <= maxMs) {
+          timers.delete(id);
+          entry.fn();
+        }
+      }
+    },
   };
 }
 
@@ -819,4 +837,108 @@ test('failed event.json fetch reverts optimistic move and notifies user', async 
   assert.equal(row.r, origR);
   assert.equal(h.pokes.length, 0);
   assert.match(h.toasts[0].text, /Could not move/);
+});
+
+test('touch drag: quick swipe allows scroll, long-press prevents touchmove scroll for vertical drag', async () => {
+  const evDetail = {
+    id: 'touch1@zod', cal: 'default', cat: 'timed', kind: 'once',
+    start_ms: Date.UTC(2026, 11, 14, 9, 0), zone: 'none', fin: 'dur', dur_min: 60,
+    meta: { name: 'Touch event' },
+  };
+  const h = gridHarness({ eventResponses: { 'touch1@zod': evDetail } });
+  const row = {
+    id: 'touch1@zod', cal: 'default', idx: 0, cat: 'timed', kind: 'once', all: false,
+    name: 'Touch event', color: '#2563eb', note: '',
+    l: Date.UTC(2026, 11, 14, 9, 0), r: Date.UTC(2026, 11, 14, 10, 0),
+  };
+
+  h.ctx.renderTimeGrid([row], 7);
+  const cols = h.layoutCols(100);
+  const blk = cols[0].querySelector('.blk');
+
+  // Non-passive touchmove listener is registered upfront on draggable blocks
+  const tmListeners = blk.getListeners('touchmove');
+  assert.equal(tmListeners.length, 1);
+  assert.deepEqual(plain(tmListeners[0].opts), { passive: false });
+
+  // 1. Touch down then immediate vertical swipe before long-press: touchmove NOT prevented
+  blk.dispatch('pointerdown', { button: 0, clientX: 80, clientY: 550, pointerType: 'touch' });
+  let prevented = false;
+  blk.dispatch('touchmove', { cancelable: true, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+  h.win.dispatch('pointermove', { clientX: 80, clientY: 570 }); // > 8px cancels pending touch drag
+  h.runTimers(500);
+  assert.equal(h.doc.body.classList.contains('is-dragging'), false);
+
+  // 2. Touch down + 220ms long-press activates drag; vertical touchmove IS prevented
+  blk.dispatch('pointerdown', { button: 0, clientX: 80, clientY: 550, pointerType: 'touch' });
+  h.runTimers(220);
+  assert.equal(h.doc.body.classList.contains('is-dragging'), true);
+
+  let ctxPrevented = false;
+  blk.dispatch('contextmenu', { preventDefault() { ctxPrevented = true; } });
+  assert.equal(ctxPrevented, true);
+
+  prevented = false;
+  blk.dispatch('touchmove', { cancelable: true, preventDefault() { prevented = true; } });
+  assert.equal(prevented, true);
+
+  // Drag vertically on the same day from 09:00 to 13:00 (top 780, grabY 10 => clientY 790)
+  h.win.dispatch('pointermove', { clientX: 80, clientY: 790 });
+  const ghost = cols[0].querySelector('.blk-ghost');
+  assert.ok(ghost);
+  assert.equal(ghost.style.top, '780px');
+  h.win.dispatch('pointerup', { clientX: 80, clientY: 790 });
+  await settled();
+
+  assert.equal(h.pokes.length, 1);
+  assert.equal(h.pokes[0].start_ms, Date.UTC(2026, 11, 14, 13, 0));
+
+  // After drop, touchmove is no longer prevented
+  prevented = false;
+  blk.dispatch('touchmove', { cancelable: true, preventDefault() { prevented = true; } });
+  assert.equal(prevented, false);
+});
+
+test('mid-fetch view reload cancels recurring move with revert and toast, and tracks pendingMoves', async () => {
+  const series = {
+    id: 'rec2@zod', cal: 'default', cat: 'timed', kind: 'rrule',
+    start_ms: Date.UTC(2026, 10, 30, 9, 0),
+    args: { rrule: 'FREQ=WEEKLY;BYDAY=MO' },
+    zone: 'none', fin: 'dur', dur_min: 30, count: 10, before: 2,
+    meta: { name: 'Standup' },
+  };
+  let resolveFetch;
+  const deferred = new Promise(r => { resolveFetch = r; });
+  const h = gridHarness({ eventResponses: { 'rec2@zod': deferred } });
+  const origL = Date.UTC(2026, 11, 14, 9, 0);
+  const origR = Date.UTC(2026, 11, 14, 9, 30);
+  const row = {
+    id: 'rec2@zod', cal: 'default', idx: 2, cat: 'timed', kind: 'rrule', all: false,
+    name: 'Standup', color: '#4a6a8a', note: '', l: origL, r: origR,
+  };
+
+  h.ctx.renderTimeGrid([row], 7);
+  const cols = h.layoutCols(100);
+  const blk = cols[0].querySelector('.blk');
+  blk.dispatch('pointerdown', { button: 0, clientX: 80, clientY: 545 });
+  h.win.dispatch('pointermove', { clientX: 180, clientY: 605 });
+  h.win.dispatch('pointerup', { clientX: 180, clientY: 605 });
+
+  // While event.json fetch is in flight, pendingMoves > 0 blocks wake() refreshes
+  assert.equal(h.ctx.pendingMoves, 1);
+  assert.equal(row.l, Date.UTC(2026, 11, 15, 10, 0));
+
+  // Simulate view reload mid-fetch
+  h.ctx.loadSeq++;
+  resolveFetch(series);
+  await settled();
+
+  assert.equal(h.ctx.pendingMoves, 0);
+  assert.equal(h.getEl('move-back').classList.contains('open'), false);
+  assert.equal(row.l, origL);
+  assert.equal(row.r, origR);
+  assert.equal(h.pokes.length, 0);
+  assert.equal(h.toasts.length, 1);
+  assert.match(h.toasts[0].text, /reloaded.*not moved/i);
 });

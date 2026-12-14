@@ -940,6 +940,7 @@ var timeRows = null;
 var timeN = 0;
 var dragState = null;
 var dragEndedAt = 0;
+var pendingMoves = 0;
 var moveBack = document.getElementById('move-back');
 var moveModal = document.getElementById('move-modal');
 var moveCancelFn = null;
@@ -1074,16 +1075,23 @@ function commitBlockMove(ev, origL, origR, target, eventPromise) {
     });
   }
 
+  pendingMoves++;
   eventPromise.then(function(d) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
     if (!isSeries(d)) {
       sendMove(d, 'all');
       return;
     }
-    if (seq !== loadSeq) return;
+    if (seq !== loadSeq) {
+      revert();
+      toast('The view reloaded: "' + ev.name + '" was not moved');
+      return;
+    }
     openMoveModal(ev, origL, target, d, whenLong, function(scope) {
       sendMove(d, scope);
     }, revert);
   }, function(e) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
     revert();
     toast('Could not move "' + ev.name + '" (' + ((e && e.message) || 'failed') + ')');
   });
@@ -1211,7 +1219,6 @@ function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, 
       activate();
       return;
     }
-    if (e.pointerType === 'touch' && me.cancelable) me.preventDefault();
     updatePreview();
   };
 
@@ -1382,6 +1389,17 @@ function renderTimeGrid(rows, n) {
         blk.classList.add('draggable');
         blk.addEventListener('pointerdown', function(e) {
           startBlockDrag(e, blk, it.ev, it.s, it.e, it.sliceOffsetMin, cols, sers, headEls);
+        });
+        // touch-action: pan-y lets a quick swipe on a block scroll vertically,
+        // so once a long-press activates a drag we must cancel touchmove
+        // (pointermove.preventDefault() cannot stop browser scrolling).
+        blk.addEventListener('touchmove', function(e) {
+          if (dragState && dragState.blk === blk && dragState.active && e.cancelable) {
+            e.preventDefault();
+          }
+        }, { passive: false });
+        blk.addEventListener('contextmenu', function(e) {
+          if (dragState && dragState.blk === blk) e.preventDefault();
         });
       }
       cols[i].appendChild(pressable(blk));
@@ -3237,7 +3255,7 @@ document.querySelectorAll('input[name="scope"]').forEach(function(r) {
 // and peers, new invitations, a new day. Not while something is open
 // that a redraw would disturb
 function wake() {
-  if (!state.y || document.hidden || dragState ||
+  if (!state.y || document.hidden || dragState || pendingMoves > 0 ||
       (moveBack && moveBack.classList.contains('open')) ||
       !pop.classList.contains('hidden') ||
       back.classList.contains('open') || settingsBack.classList.contains('open')) return;
