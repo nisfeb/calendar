@@ -144,12 +144,12 @@
           ::
           [~ %'calendar.calendar']
         ;<  ~  bind:m  (rise-later prod "calendar: the events fiber")
-        ::  events of a retired preset kind become the rrules they phrase,
-        ::  once: after the first rise this changes nothing
+        ::  lift an older or empty store, ensure the %default calendar is
+        ::  persisted on fresh nodes, and convert retired preset kinds and
+        ::  rules once: after the first rise this changes nothing
         ;<  raw0=*  bind:m  (get-state-as:io ,*)
-        =/  c0=calendar:cal  (lift:cal raw0)
-        =/  c1=calendar:cal  (migrate-rules (migrate-kinds c0))
-        ;<  ~  bind:m  ?:(=(c0 c1) (pure:m ~) (replace:io c1))
+        =/  c1=calendar:cal  (init-calendar raw0)
+        ;<  ~  bind:m  ?:(=(raw0 c1) (pure:m ~) (replace:io c1))
         ;<  our=@p  bind:m  get-our:io
         |-
         ::  a poke is acknowledged when it is taken, so a reload between
@@ -1594,6 +1594,7 @@
   |=  vw=view:nexus
   ^-  calendar:cal
   ?.  ?=([%file *] vw)  fresh-calendar:cal
+  %-  ensure-default:cal
   %+  fall  (mole |.(!<(calendar:cal (need-vase:tarball sang.vw))))
   (lift:cal (sang-noun:tarball sang.vw))
 ++  born  born:core
@@ -5847,6 +5848,7 @@
       ==
       ['make' a+~]
   ==
+++  init-calendar  init-calendar:core
 ++  migrate-kinds  migrate-kinds:core
 ++  migrate-rules  migrate-rules:core
 ++  kind-table  kind-table:core

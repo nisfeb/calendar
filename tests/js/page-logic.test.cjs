@@ -71,3 +71,18 @@ test('a link or address in angle brackets stays in a plain note', () => {
 test('a word in angle brackets is not a tag', () => {
   assert.equal(c.noteText('Bring <snacks> and drinks'), 'Bring <snacks> and drinks');
 });
+
+test('pickCal keeps a writable selection, defaults to default, and falls back to first writable', () => {
+  const cals = {
+    default: { id: 'default', name: 'Calendar', readonly: false },
+    work: { id: 'work', name: 'Work', readonly: false },
+    shared: { id: 'shared', name: 'Shared', readonly: true },
+  };
+  assert.equal(c.pickCal(cals, 'work'), 'work');
+  assert.equal(c.pickCal(cals, ''), 'default');
+  assert.equal(c.pickCal(cals, 'missing'), 'default');
+  assert.equal(c.pickCal(cals, 'shared'), 'default');
+  assert.equal(c.pickCal({ work: { id: 'work', readonly: false } }, ''), 'work');
+  assert.equal(c.pickCal({ shared: { id: 'shared', readonly: true } }, ''), '');
+  assert.equal(c.pickCal({}, ''), '');
+});

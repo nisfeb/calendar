@@ -88,6 +88,42 @@
     (expect-eq !>(~[at (add at ~d1) (add at ~d2)]) !>((starts (daily ~) (add at ~d2))))
   ==
 ::
+++  test-ensure-default
+  ::  fresh-calendar starts with %default; ensure-default fills missing
+  ::  %default (and bunted title/horizon) without disturbing existing ones
+  =/  fresh  fresh-calendar:cal
+  =/  empty=calendar:cal  [%2 'Mine' `'Europe/Berlin' ~d90 ~]
+  =/  work=cal:cal  [['Work' '#336699' %local ~] ~ ~ 5]
+  =/  no-def=calendar:cal  [%2 'Mine' ~ ~d90 (~(put by *(map @ta cal:cal)) %work work)]
+  =/  custom=cal:cal  [['Personal' '#ff0000' %local ~] ~ ~ 7]
+  =/  kept=calendar:cal  [%2 'Mine' ~ ~d90 (~(put by *(map @ta cal:cal)) %default custom)]
+  =/  from-empty  (ensure-default:cal empty)
+  =/  from-no-def  (ensure-default:cal no-def)
+  =/  j=json  (calendar-json:cal *calendar:cal)
+  ?>  ?=([%o *] j)
+  =/  jcals=json  (~(got by p.j) 'calendars')
+  ?>  ?=([%a *] jcals)
+  ;:  weld
+    ::  fresh-calendar already has %default
+    (expect !>((~(has by cals.fresh) %default)))
+    (expect-eq !>(fresh) !>((ensure-default:cal fresh)))
+    ::  bunted *calendar becomes fresh-calendar via ensure-default and lift
+    (expect-eq !>(fresh) !>((ensure-default:cal *calendar:cal)))
+    (expect-eq !>(fresh) !>((lift:cal *calendar:cal)))
+    ::  empty cals keeps title/zone/horizon and adds %default
+    (expect-eq !>('Mine') !>(title.from-empty))
+    (expect-eq !>(`'Europe/Berlin') !>(zone.from-empty))
+    (expect-eq !>(~d90) !>(horizon.from-empty))
+    (expect-eq !>(`fresh-cal:cal) !>((~(get by cals.from-empty) %default)))
+    ::  missing %default preserves other calendars
+    (expect-eq !>(`work) !>((~(get by cals.from-no-def) %work)))
+    (expect-eq !>(`fresh-cal:cal) !>((~(get by cals.from-no-def) %default)))
+    ::  existing %default is never overwritten
+    (expect-eq !>(kept) !>((ensure-default:cal kept)))
+    ::  calendar-json on a bunted store still exposes default
+    (expect-eq !>(1) !>((lent p.jcals)))
+  ==
+::
 ++  test-window-edges
   =/  zero=event:cal  [%timed [[/lib/rules %once] ~ at] ~ [%dur ~s0] [~ ~] ~]
   =/  z  (inflate:cal (malt ~[[%z zero]]) kind-for (add at ~d1) ~)

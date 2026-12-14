@@ -132,6 +132,23 @@
   ::  a year ahead: the cache holds every occurrence out to the horizon,
   ::  and each change writes it; a view past the horizon builds further
   [%2 'Calendar' ~ ~d365 (~(put by *(map @ta cal)) %default fresh-cal)]
+::  +ensure-default: a calendar store always holds its %default local
+::  calendar (and a title and horizon if bunted), so a fresh or empty
+::  node never appears to have no calendars until the first event is
+::  added. Fast path returns c unchanged when already valid.
+++  ensure-default
+  |=  c=calendar
+  ^-  calendar
+  ?:  ?&  !=('' title.c)
+          !=(~s0 horizon.c)
+          (~(has by cals.c) %default)
+      ==
+    c
+  %=  c
+    title    ?:(=('' title.c) 'Calendar' title.c)
+    horizon  ?:(=(~s0 horizon.c) ~d365 horizon.c)
+    cals     ?:((~(has by cals.c) %default) cals.c (~(put by cals.c) %default fresh-cal))
+  ==
 ::  +make-etag: what a client would get back, hashed. The uid and seq are
 ::  identity, not content, so they are left out.
 ++  make-etag
@@ -150,13 +167,13 @@
 ++  lift
   |=  n=*
   ^-  calendar
-  ?:  ?=([%2 *] n)  !<(calendar [-:!>(*calendar) n])
+  ?:  ?=([%2 *] n)  (ensure-default !<(calendar [-:!>(*calendar) n]))
   =/  old=calendar-1  ;;(calendar-1 n)
   =/  c=cal
     %+  roll  ~(tap by events.old)
     |=  [[id=eid ev=event] acc=_fresh-cal]
     (put-entry acc [ev id '' 0 ~ ~])
-  [%2 title.old zone.old horizon.old (~(put by *(map @ta cal)) %default c)]
+  (ensure-default [%2 title.old zone.old horizon.old (~(put by *(map @ta cal)) %default c)])
 ::  +put-entry: write an entry; seq and etag move, the log records it.
 ::  An override child's parent is re-stamped with it (+restamp).
 ++  put-entry
@@ -582,6 +599,7 @@
 ++  calendar-json
   |=  c=calendar
   ^-  json
+  =.  c  (ensure-default c)
   %-  pairs:enjs:format
   :~  ['title' s+title.c]
       ['zone' ?~(zone.c ~ s+u.zone.c)]
