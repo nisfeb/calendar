@@ -77,14 +77,19 @@ function harness(opts = {}) {
   const toasts = [];
   const alerts = [];
   let zoneFetches = 0;
+  let configFetches = 0;
   let loads = 0;
   let mkfmts = 0;
   let zonesImpl = opts.zonesImpl || (async () => ['America/New_York', 'Europe/London', 'Asia/Tokyo']);
+  let configImpl = opts.configImpl || (async () => ({ zone: opts.zone || '', ball: '', ship: '', title: 'Calendar' }));
   let pokeOk = opts.pokeOk !== undefined ? opts.pokeOk : true;
   const browserZone = opts.browserZone !== undefined ? opts.browserZone : 'America/New_York';
 
   const context = vm.createContext({
     Promise,
+    URLSearchParams,
+    location: { search: opts.search || '' },
+    state: { view: 'month', y: 0, m: 0, d: 0 },
     Intl: {
       DateTimeFormat: () => ({ resolvedOptions: () => ({ timeZone: browserZone }) }),
     },
@@ -95,6 +100,7 @@ function harness(opts = {}) {
     },
     CFG: { zone: opts.zone || '', ball: '', title: 'Calendar' },
     document: {
+      title: 'Calendar',
       getElementById: id => byId[id] || null,
       createElement: tag => {
         const node = { tagName: tag.toUpperCase(), value: '', textContent: '', dataset: {} };
@@ -112,6 +118,10 @@ function harness(opts = {}) {
         zoneFetches++;
         return Promise.resolve(zonesImpl());
       }
+      if (path === '/config.json') {
+        configFetches++;
+        return Promise.resolve(configImpl());
+      }
       return Promise.reject(new Error('unexpected ' + path));
     },
     poke: (body, cb) => {
@@ -120,6 +130,10 @@ function harness(opts = {}) {
     },
     mkfmt: () => { mkfmts++; },
     load: () => { loads++; },
+    loadTags: () => {},
+    loadInvites: () => {},
+    loadCals: () => {},
+    goToday: () => {},
     toast: (text, undo, label) => { toasts.push({ text, undo, label }); },
     alert: msg => { alerts.push(msg); },
   });
@@ -132,12 +146,22 @@ function harness(opts = {}) {
     jsSource.indexOf('// ---- header timezone selector'),
     jsSource.indexOf('// ---- end header timezone selector')
   );
+  const bootBlock = jsSource.slice(
+    jsSource.indexOf('// ---- boot'),
+    jsSource.indexOf('// browser notifications:')
+  );
   vm.runInContext(zonesBlock, context);
   vm.runInContext(headerBlock, context);
+  if (opts.boot) {
+    vm.runInContext(bootBlock, context);
+  } else {
+    context.configLoaded = opts.configLoaded !== undefined ? opts.configLoaded : true;
+  }
 
   return {
     context, zoneSel, dispSel, globeBtn, pokes, toasts, alerts,
     get zoneFetches() { return zoneFetches; },
+    get configFetches() { return configFetches; },
     get loads() { return loads; },
     get mkfmts() { return mkfmts; },
     setZonesImpl(fn) { zonesImpl = fn; },
@@ -276,4 +300,51 @@ test('first-time UTC toast still adopts the browser timezone via adoptBrowserZon
   assert.equal(h.context.CFG.zone, 'America/New_York');
   assert.equal(h.dispSel.value, 'America/New_York');
   assert.deepEqual(JSON.parse(JSON.stringify(h.pokes)), [{ action: 'config', zone: 'America/New_York' }]);
+});
+
+test('when /config.json fails during boot, zones do not auto-load and loading zones later shows no toast and sends no poke', async () => {
+  const h = harness({
+    boot: true,
+    browserZone: 'America/New_York',
+    configImpl: () => Promise.reject(new Error('offline')),
+  });
+  await flush();
+  await flush();
+
+  assert.equal(h.configFetches, 1);
+  assert.equal(h.context.configLoaded, false);
+  assert.equal(h.zoneFetches, 0);
+  assert.equal(h.dispSel.value, 'none');
+  assert.equal(h.toasts.length, 0);
+  assert.equal(h.pokes.length, 0);
+
+  // user clicks header globe indicator -> loads zones lazily, still no toast/poke and cal-zone-asked stays unset
+  h.globeBtn.onclick();
+  await flush();
+  await flush();
+
+  assert.equal(h.zoneFetches, 1);
+  assert.equal(h.context.zonesLoaded, true);
+  assert.equal(h.dispSel.options.some(o => o.value === 'America/New_York'), true);
+  assert.equal(h.toasts.length, 0);
+  assert.equal(h.pokes.length, 0);
+  assert.equal(h.context.localStorage.getItem('cal-zone-asked'), null);
+});
+
+test('when /config.json succeeds with empty zone during boot, zones load once and offer the browser zone toast', async () => {
+  const h = harness({
+    boot: true,
+    browserZone: 'America/New_York',
+    configImpl: async () => ({ zone: '', ball: 'test', ship: '~zod', title: 'Calendar' }),
+  });
+  await flush();
+  await flush();
+
+  assert.equal(h.configFetches, 1);
+  assert.equal(h.context.configLoaded, true);
+  assert.equal(h.zoneFetches, 1);
+  assert.equal(h.context.zonesLoaded, true);
+  assert.equal(h.toasts.length, 1);
+  assert.match(h.toasts[0].text, /America\/New_York/);
+  assert.equal(h.context.localStorage.getItem('cal-zone-asked'), '1');
 });

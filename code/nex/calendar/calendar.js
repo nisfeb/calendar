@@ -1359,6 +1359,7 @@ seg.querySelectorAll('.seg-btn').forEach(function(b) {
 
 var zoneSel = document.getElementById('f-zone');
 var dispSel = document.getElementById('zone-sel');
+var configLoaded = false;
 var zonesLoaded = false;
 var zonesLoading = null;
 
@@ -1418,7 +1419,7 @@ function loadZones() {
       fillZoneSelect(dispSel, zs, false);
       syncDispZone();
       // a calendar still on UTC offers the browser's zone, once
-      if (!CFG.zone && browserZone && browserZone !== 'UTC' && zs.indexOf(browserZone) >= 0) {
+      if (configLoaded && !CFG.zone && browserZone && browserZone !== 'UTC' && zs.indexOf(browserZone) >= 0) {
         var asked = true;
         try { asked = localStorage.getItem('cal-zone-asked') === '1'; localStorage.setItem('cal-zone-asked', '1'); } catch (e) {}
         if (!asked) toast('Times show in UTC. Use your zone, ' + browserZone + '?', adoptBrowserZone, 'Use it');
@@ -2728,7 +2729,6 @@ setInterval(wake, 5 * 60000);
 function boot() {
   mkfmt();
   syncDispZone();
-  if (!zonesLoaded) loadZones();
   var q = new URLSearchParams(location.search);
   var v = q.get('view');
   var dt = (q.get('date') || '').split('-');
@@ -2745,6 +2745,7 @@ function boot() {
 
 getJSON('/config.json')
   .then(function(cfg) {
+    configLoaded = true;
     CFG.zone = cfg.zone || '';
     CFG.ball = cfg.ball || '';
     CFG.ship = cfg.ship || '';
