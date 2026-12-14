@@ -1359,6 +1359,8 @@ seg.querySelectorAll('.seg-btn').forEach(function(b) {
 
 var zoneSel = document.getElementById('f-zone');
 var dispSel = document.getElementById('zone-sel');
+var zonesLoaded = false;
+var zonesLoading = null;
 
 function fillZoneSelect(sel, zs, withDefault) {
   sel.innerHTML = '';
@@ -1384,32 +1386,46 @@ function fillZoneSelect(sel, zs, withDefault) {
 
 // an event's zone the list lacks (not loaded, or not known here) gets an
 // option of its own, so an edit keeps it rather than the calendar's
-function keptZoneOption(z) {
-  var o = zoneSel.querySelector('option[data-kept]');
+function keptZoneOption(z, sel) {
+  sel = sel || zoneSel;
+  var o = sel.querySelector('option[data-kept]');
   if (o) o.remove();
-  if (!z || [].some.call(zoneSel.options, function(x) { return x.value === z; })) return;
+  if (!z || [].some.call(sel.options, function(x) { return x.value === z; })) return;
   o = document.createElement('option');
   o.value = z; o.dataset.kept = '1'; o.textContent = z === 'none' ? 'UTC' : z;
-  zoneSel.appendChild(o);
+  sel.appendChild(o);
+}
+
+// keep the header select showing the configured zone before /zones.json
+// arrives (or if missing from the list) so the control is never blank
+function syncDispZone() {
+  var cur = CFG.zone || 'none';
+  keptZoneOption(cur, dispSel);
+  dispSel.value = cur;
+  syncZoneIndicator();
 }
 
 function loadZones() {
-  getJSON('/zones.json')
+  if (zonesLoading) return zonesLoading;
+  zonesLoading = getJSON('/zones.json')
     .then(function(zs) {
+      zonesLoading = null;
+      zonesLoaded = true;
       // an open form keeps its zone (one the list lacks included)
       var was = zoneSel.value;
       fillZoneSelect(zoneSel, zs, true);
       if (was) { keptZoneOption(was); zoneSel.value = was; }
       fillZoneSelect(dispSel, zs, false);
-      dispSel.value = CFG.zone || 'none';
+      syncDispZone();
       // a calendar still on UTC offers the browser's zone, once
       if (!CFG.zone && browserZone && browserZone !== 'UTC' && zs.indexOf(browserZone) >= 0) {
         var asked = true;
         try { asked = localStorage.getItem('cal-zone-asked') === '1'; localStorage.setItem('cal-zone-asked', '1'); } catch (e) {}
-        if (!asked) toast('Times show in UTC. Use your zone, ' + browserZone + '?', function() { globeBtn.onclick(); }, 'Use it');
+        if (!asked) toast('Times show in UTC. Use your zone, ' + browserZone + '?', adoptBrowserZone, 'Use it');
       }
     })
-    .catch(function() {});
+    .catch(function() { zonesLoading = null; });
+  return zonesLoading;
 }
 
 // target: pick the axis date all views orient around
@@ -2100,32 +2116,57 @@ clockBtn.onclick = function() {
   load();
 };
 
+// ---- header timezone selector -------------------------------------
 dispSel.onchange = function() {
   var z = dispSel.value;
   poke({ action: 'config', zone: z }, function(ok) {
-    if (!ok) { dispSel.value = CFG.zone || 'none'; return; }
+    if (!ok) { syncDispZone(); return; }
     CFG.zone = (z === 'none') ? '' : z;
     mkfmt();
+    syncDispZone();
     if (zoneSel.options.length) zoneSel.options[0].textContent = 'Calendar default (' + (CFG.zone || 'UTC') + ')';
     load();
   });
 };
 
-// globe: one click to adopt the browser's timezone as the calendar zone
+// header timezone indicator: clicking opens the timezone selector dropdown
 var globeBtn = document.getElementById('globe-btn');
 var browserZone = '';
 try { browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-if (browserZone) {
-  globeBtn.title = 'Set calendar timezone to your browser timezone (' + browserZone + ')';
+
+function syncZoneIndicator() {
+  if (!globeBtn) return;
+  var cur = CFG.zone || 'UTC';
+  globeBtn.title = 'Calendar timezone: ' + cur + ' — click to change';
+  globeBtn.setAttribute('aria-label', 'Calendar timezone: ' + cur + '. Change timezone');
 }
-globeBtn.onclick = function() {
+
+function openZonePicker(sel) {
+  sel = sel || dispSel;
+  if (!sel) return false;
+  if (!zonesLoaded) loadZones();
+  if (typeof sel.focus === 'function') sel.focus();
+  if (typeof sel.showPicker === 'function') {
+    try { sel.showPicker(); return true; } catch (e) {}
+  }
+  if (typeof sel.click === 'function') sel.click();
+  return true;
+}
+
+function adoptBrowserZone() {
   if (!browserZone) return;
   var known = [].some.call(dispSel.options, function(o) { return o.value === browserZone; });
   if (!known) { alert('The ship does not know the zone ' + browserZone); return; }
   if (dispSel.value === browserZone) return;
   dispSel.value = browserZone;
   dispSel.onchange();
-};
+}
+
+syncZoneIndicator();
+globeBtn.onclick = function() { openZonePicker(dispSel); };
+dispSel.addEventListener('mousedown', function() { if (!zonesLoaded) loadZones(); });
+dispSel.addEventListener('focus', function() { if (!zonesLoaded) loadZones(); });
+// ---- end header timezone selector ---------------------------------
 
 function pad2(x) { return ('0' + x).slice(-2); }
 
@@ -2686,6 +2727,8 @@ setInterval(wake, 5 * 60000);
 
 function boot() {
   mkfmt();
+  syncDispZone();
+  if (!zonesLoaded) loadZones();
   var q = new URLSearchParams(location.search);
   var v = q.get('view');
   var dt = (q.get('date') || '').split('-');
