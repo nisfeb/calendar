@@ -1029,6 +1029,13 @@
     %date    ev(meta meta)
     %todo    ev(meta meta)
   ==
+::  +init-calendar: bring a stored calendar noun to the current shape at
+::  startup: lift from phase 1, ensure the %default local calendar exists,
+::  and migrate retired preset kinds and rules.
+++  init-calendar
+  |=  raw=*
+  ^-  calendar:cal
+  (migrate-rules (migrate-kinds (lift:cal raw)))
 ::  +migrate-kinds: every event of a retired preset kind as the rrule it
 ::  phrases (+as-rrule:ics). Its indices do not move, so skips and caps
 ::  stay put; each changed entry is logged, so it goes out once to

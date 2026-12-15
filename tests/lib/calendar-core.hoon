@@ -1005,4 +1005,35 @@
     (expect-eq !>(`~2026.11.2) !>((gm:core j 'due_ms')))
     (expect-eq !>(~) !>((gm:core (obj ~[['start_ms' s+'x']]) 'start_ms')))
   ==
+::
+++  test-init-calendar
+  ::  startup normalization ensures %default exists and persists changes
+  ::  (raw != out) for bunted, empty-cals, and phase-1 stores, while
+  ::  leaving a valid store untouched (raw == out).
+  =/  fresh=calendar:cal  fresh-calendar:cal
+  =/  empty=calendar:cal  [%2 'Calendar' ~ ~d365 ~]
+  =/  old-empty=calendar-1:cal  ['Old' ~ ~d30 ~]
+  =/  bunt-raw=*  *calendar:cal
+  =/  empty-raw=*  empty
+  =/  old-raw=*  old-empty
+  =/  fresh-raw=*  fresh
+  =/  c-bunt=calendar:cal  (init-calendar:core bunt-raw)
+  =/  c-empty=calendar:cal  (init-calendar:core empty-raw)
+  =/  c-old=calendar:cal  (init-calendar:core old-raw)
+  =/  c-fresh=calendar:cal  (init-calendar:core fresh-raw)
+  ;:  weld
+    ::  fresh store needs no write on startup
+    (expect !>(=(fresh-raw c-fresh)))
+    (expect-eq !>(fresh) !>(c-fresh))
+    ::  bunted store gets default calendar and differs from raw (triggers write)
+    (expect !>(!=(bunt-raw c-bunt)))
+    (expect-eq !>(fresh) !>(c-bunt))
+    ::  empty cals store gets %default and differs from raw (triggers write)
+    (expect !>(!=(empty-raw c-empty)))
+    (expect !>((~(has by cals.c-empty) %default)))
+    ::  phase-1 empty store lifts to %2 with %default and differs from raw
+    (expect !>(!=(old-raw c-old)))
+    (expect !>((~(has by cals.c-old) %default)))
+    (expect-eq !>('Old') !>(title.c-old))
+  ==
 --

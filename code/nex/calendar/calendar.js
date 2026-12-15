@@ -90,6 +90,16 @@ var CAPS = [];
 var CALS = {};
 function calColor(id) { var c = CALS[id]; return (c && c.color) || ''; }
 function calReadonly(id) { var c = CALS[id]; return !!(c && c.readonly); }
+// pick a writable calendar id: kept if still writable, else default, else first writable
+function pickCal(cals, kept) {
+  if (kept && cals[kept] && !cals[kept].readonly) return kept;
+  if (cals['default'] && !cals['default'].readonly) return 'default';
+  var keys = Object.keys(cals);
+  for (var i = 0; i < keys.length; i++) {
+    if (!cals[keys[i]].readonly) return keys[i];
+  }
+  return '';
+}
 // a color from another ship or service goes into style: only a hex one
 function safeColor(c) { return /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : ''; }
 
@@ -138,8 +148,11 @@ function loadCals() {
         });
       });
       [sel, tsel, isel].forEach(function(el, i) {
-        el.value = CALS[kept[i]] && !CALS[kept[i]].readonly ? kept[i] : 'default';
+        el.value = pickCal(CALS, kept[i]);
       });
+      if (back.classList.contains('open') && !editCtx && !colorTouched && sel.value) {
+        fColor.value = hex6(calColor(sel.value));
+      }
     })
     .catch(function() {});
   // the views wait on this: a request that never answers holds them 4 s,
@@ -2267,7 +2280,7 @@ function openModal(opts) {
   dowSel.value = w;
   keptZoneOption('');
   zoneSel.value = '';
-  if (!calReadonly('default')) fCal.value = 'default';
+  fCal.value = pickCal(CALS, 'default');
   fColor.value = hex6(calColor(fCal.value));
   colorTouched = false;
   document.getElementById('f-due').value = '';
