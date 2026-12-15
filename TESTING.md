@@ -27,11 +27,15 @@ The set's snapshots are `bare`, `golden`, `v33` and `pre-trunk` (Talon calls, be
 
 ## Offline tests (no ship)
 
-The page's checks (the Google panel's setup, page logic such as all-day, quick-add and the call line, and drag-and-drop rescheduling) run in Node, with no ship:
+The page's checks (the Google panel's setup, page logic such as all-day, quick-add and the call line, the event dialog, the Google Meet connect prompt, the header timezone dropdown, multi-day views, and drag-and-drop rescheduling) run in Node, with no ship:
 
 ```sh
 node tests/js/google-setup.test.cjs
 node tests/js/page-logic.test.cjs
+node tests/js/event-modal.test.cjs
+node tests/js/google-meet-prompt.test.cjs
+node tests/js/header-timezone.test.cjs
+node tests/js/multi-day-view.test.cjs
 node tests/js/drag-drop.test.cjs
 ```
 
