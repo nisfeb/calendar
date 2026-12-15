@@ -1,4 +1,4 @@
-// calendar client: three projections (month / week / day) of one
+// calendar client: projections (month / week / 4-day / 3-day / day / tasks) of one
 // window.json contract, all display projected into the calendar's
 // configured zone (UTC until one is set, the zone new events get).
 
@@ -372,6 +372,42 @@ function googleMeetPrompt(cat, call, calId, cals, google) {
   return null;
 }
 
+// ---- views --------------------------------------------------------
+
+var VIEWS = ['month', 'week', '4day', '3day', 'day', 'tasks'];
+function viewDays(view) {
+  if (view === 'week') return 7;
+  if (view === '4day') return 4;
+  if (view === '3day') return 3;
+  if (view === 'day') return 1;
+  return 0;
+}
+function isTimeView(view) { return viewDays(view) > 0; }
+function gridDaysFor(y, m, d, n) {
+  var base = serial(y, m, d);
+  if (n === 7) {
+    var dow = (new Date(base * MS_DAY).getUTCDay() + 6) % 7;
+    base -= dow;
+  }
+  var out = [];
+  for (var i = 0; i < n; i++) out.push(unserial(base + i));
+  return out;
+}
+function stepDate(view, y, m, d, dir) {
+  if (view === 'month') {
+    var nm = m - 1 + dir;
+    return { y: y + Math.floor(nm / 12), m: ((nm % 12) + 12) % 12 + 1, d: 1 };
+  }
+  var days = viewDays(view);
+  if (!days) return { y: y, m: m, d: d };
+  return unserial(serial(y, m, d) + dir * days);
+}
+function rangeLabel(days) {
+  var a = days[0], b = days[days.length - 1];
+  return MN[a.m - 1].slice(0, 3) + ' ' + a.d + (a.y === b.y ? '' : ', ' + a.y) + ' – ' +
+    (a.m === b.m && a.y === b.y ? '' : MN[b.m - 1].slice(0, 3) + ' ') + b.d + ', ' + b.y;
+}
+
 // ---- shared chrome ------------------------------------------------
 
 var label = document.getElementById('month-label');
@@ -723,7 +759,7 @@ window.addEventListener('resize', function() {
   }, 150);
 });
 
-// ---- week / day view ----------------------------------------------
+// ---- week / multi-day / day view ----------------------------------
 
 var tgHead = document.getElementById('tg-head');
 var tgAllday = document.getElementById('tg-allday');
@@ -731,14 +767,7 @@ var tgBody = document.getElementById('tg-body');
 var tgScroll = document.getElementById('tg-scroll');
 
 function gridDays(n) {
-  var base = serial(state.y, state.m, state.d);
-  if (n === 7) {
-    var dow = (new Date(base * MS_DAY).getUTCDay() + 6) % 7;
-    base -= dow;
-  }
-  var out = [];
-  for (var i = 0; i < n; i++) out.push(unserial(base + i));
-  return out;
+  return gridDaysFor(state.y, state.m, state.d, n);
 }
 
 function renderTimeGrid(rows, n) {
@@ -890,19 +919,23 @@ function setLabel() {
     label.textContent = 'Tasks';
   } else if (state.view === 'month') {
     label.textContent = MN[state.m - 1] + ' ' + state.y;
-  } else if (state.view === 'week') {
-    var ds = gridDays(7);
-    var a = ds[0], b = ds[6];
-    label.textContent = MN[a.m - 1].slice(0, 3) + ' ' + a.d + ' – ' +
-      (a.m === b.m ? '' : MN[b.m - 1].slice(0, 3) + ' ') + b.d + ', ' + b.y;
-    var sub = document.createElement('span');
-    sub.className = 'wk-sub';
-    sub.textContent = 'Week ' + isoWeek(serial(a.y, a.m, a.d));
-    label.appendChild(sub);
   } else {
-    var s = serial(state.y, state.m, state.d);
-    label.textContent = WDS[(new Date(s * MS_DAY).getUTCDay() + 6) % 7] + ' ' +
-      MN[state.m - 1].slice(0, 3) + ' ' + state.d + ', ' + state.y;
+    var n = viewDays(state.view);
+    if (n > 1) {
+      var ds = gridDays(n);
+      label.textContent = rangeLabel(ds);
+      if (state.view === 'week') {
+        var a = ds[0];
+        var sub = document.createElement('span');
+        sub.className = 'wk-sub';
+        sub.textContent = 'Week ' + isoWeek(serial(a.y, a.m, a.d));
+        label.appendChild(sub);
+      }
+    } else {
+      var s = serial(state.y, state.m, state.d);
+      label.textContent = WDS[(new Date(s * MS_DAY).getUTCDay() + 6) % 7] + ' ' +
+        MN[state.m - 1].slice(0, 3) + ' ' + state.d + ', ' + state.y;
+    }
   }
 }
 
@@ -942,15 +975,16 @@ function load() {
       fn(rows);
     };
   };
-  ['month', 'week', 'day', 'tasks'].forEach(function(v) {
+  VIEWS.forEach(function(v) {
     document.getElementById('v-' + v).classList.toggle('on', state.view === v);
   });
   document.getElementById('month-view').style.display =
     state.view === 'month' ? 'flex' : 'none';
   document.getElementById('time-view').style.display =
-    (state.view === 'week' || state.view === 'day') ? 'flex' : 'none';
+    isTimeView(state.view) ? 'flex' : 'none';
   document.getElementById('tasks-view').style.display =
     state.view === 'tasks' ? 'flex' : 'none';
+  if (!isTimeView(state.view) && nowTimer) { clearInterval(nowTimer); nowTimer = null; }
   var from, to;
   if (state.view === 'tasks') {
     loadTasks(settle(renderTasks));
@@ -960,7 +994,7 @@ function load() {
     to = serial(cs[41].y, cs[41].m, cs[41].d) * MS_DAY + 2 * MS_DAY;
     fetchWindow(from, to, settle(function(rows) { monthRows = rows; renderMonth(rows); }));
   } else {
-    var n = state.view === 'week' ? 7 : 1;
+    var n = viewDays(state.view);
     var ds = gridDays(n);
     from = serial(ds[0].y, ds[0].m, ds[0].d) * MS_DAY - MS_DAY;
     to = serial(ds[n - 1].y, ds[n - 1].m, ds[n - 1].d) * MS_DAY + 2 * MS_DAY;
@@ -970,16 +1004,8 @@ function load() {
 
 function step(dir) {
   if (state.view === 'tasks') return;
-  if (state.view === 'month') {
-    var m = state.m - 1 + dir;
-    state.y += Math.floor(m / 12);
-    state.m = ((m % 12) + 12) % 12 + 1;
-    state.d = 1;
-  } else {
-    var days = state.view === 'week' ? 7 : 1;
-    var c = unserial(serial(state.y, state.m, state.d) + dir * days);
-    state.y = c.y; state.m = c.m; state.d = c.d;
-  }
+  var c = stepDate(state.view, state.y, state.m, state.d, dir);
+  state.y = c.y; state.m = c.m; state.d = c.d;
   load();
 }
 
@@ -994,6 +1020,8 @@ document.getElementById('next').onclick = function() { step(1); };
 document.getElementById('today').onclick = goToday;
 document.getElementById('v-month').onclick = function() { state.view = 'month'; load(); };
 document.getElementById('v-week').onclick = function() { state.view = 'week'; load(); };
+document.getElementById('v-4day').onclick = function() { state.view = '4day'; load(); };
+document.getElementById('v-3day').onclick = function() { state.view = '3day'; load(); };
 document.getElementById('v-day').onclick = function() { state.view = 'day'; load(); };
 document.getElementById('v-tasks').onclick = function() { state.view = 'tasks'; load(); };
 
@@ -1234,6 +1262,8 @@ document.addEventListener('keydown', function(e) {
   }
   if (e.key === 'm') { state.view = 'month'; load(); }
   if (e.key === 'w') { state.view = 'week'; load(); }
+  if (e.key === '4') { state.view = '4day'; load(); }
+  if (e.key === '3') { state.view = '3day'; load(); }
   if (e.key === 'd') { state.view = 'day'; load(); }
   if (e.key === 'k') { state.view = 'tasks'; load(); }
   if (e.key === 't') goToday();
@@ -2837,7 +2867,7 @@ function boot() {
   var q = new URLSearchParams(location.search);
   var v = q.get('view');
   var dt = (q.get('date') || '').split('-');
-  if (v === 'month' || v === 'week' || v === 'day' || v === 'tasks') state.view = v;
+  if (VIEWS.indexOf(v) >= 0) state.view = v;
   loadTags();
   loadInvites();
   if (dt.length === 3 && +dt[0] > 1970 && +dt[1] >= 1 && +dt[1] <= 12 && +dt[2] >= 1 && +dt[2] <= 31) {

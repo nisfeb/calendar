@@ -86,3 +86,60 @@ test('pickCal keeps a writable selection, defaults to default, and falls back to
   assert.equal(c.pickCal({ shared: { id: 'shared', readonly: true } }, ''), '');
   assert.equal(c.pickCal({}, ''), '');
 });
+
+test('viewDays and isTimeView cover week, 4-day, 3-day, and day views', () => {
+  assert.equal(c.viewDays('week'), 7);
+  assert.equal(c.viewDays('4day'), 4);
+  assert.equal(c.viewDays('3day'), 3);
+  assert.equal(c.viewDays('day'), 1);
+  assert.equal(c.viewDays('month'), 0);
+  assert.equal(c.viewDays('tasks'), 0);
+  assert.equal(c.viewDays('bogus'), 0);
+  assert.equal(c.isTimeView('4day'), true);
+  assert.equal(c.isTimeView('3day'), true);
+  assert.equal(c.isTimeView('week'), true);
+  assert.equal(c.isTimeView('day'), true);
+  assert.equal(c.isTimeView('month'), false);
+  assert.equal(c.isTimeView('tasks'), false);
+});
+
+test('gridDaysFor snaps week to Monday and starts 3-day/4-day/day on the axis date', () => {
+  // 2026-12-16 is a Wednesday
+  assert.deepEqual(plain(c.gridDaysFor(2026, 12, 16, 7)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2026-12-14', '2026-12-15', '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19', '2026-12-20',
+  ]);
+  assert.deepEqual(plain(c.gridDaysFor(2026, 12, 16, 4)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2026-12-16', '2026-12-17', '2026-12-18', '2026-12-19',
+  ]);
+  assert.deepEqual(plain(c.gridDaysFor(2026, 12, 16, 3)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2026-12-16', '2026-12-17', '2026-12-18',
+  ]);
+  assert.deepEqual(plain(c.gridDaysFor(2026, 12, 16, 1)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2026-12-16',
+  ]);
+  // crosses year boundary and leap-day boundary cleanly
+  assert.deepEqual(plain(c.gridDaysFor(2026, 12, 30, 4)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2026-12-30', '2026-12-31', '2027-1-1', '2027-1-2',
+  ]);
+  assert.deepEqual(plain(c.gridDaysFor(2028, 2, 28, 3)).map(d => `${d.y}-${d.m}-${d.d}`), [
+    '2028-2-28', '2028-2-29', '2028-3-1',
+  ]);
+});
+
+test('stepDate moves by contiguous 3-day and 4-day pages', () => {
+  assert.deepEqual(plain(c.stepDate('4day', 2026, 12, 14, 1)), { y: 2026, m: 12, d: 18 });
+  assert.deepEqual(plain(c.stepDate('4day', 2026, 12, 14, -1)), { y: 2026, m: 12, d: 10 });
+  assert.deepEqual(plain(c.stepDate('3day', 2026, 12, 30, 1)), { y: 2027, m: 1, d: 2 });
+  assert.deepEqual(plain(c.stepDate('3day', 2027, 1, 2, -1)), { y: 2026, m: 12, d: 30 });
+  assert.deepEqual(plain(c.stepDate('week', 2026, 12, 14, 1)), { y: 2026, m: 12, d: 21 });
+  assert.deepEqual(plain(c.stepDate('day', 2026, 12, 14, 1)), { y: 2026, m: 12, d: 15 });
+  assert.deepEqual(plain(c.stepDate('month', 2026, 12, 14, 1)), { y: 2027, m: 1, d: 1 });
+  assert.deepEqual(plain(c.stepDate('tasks', 2026, 12, 14, 1)), { y: 2026, m: 12, d: 14 });
+});
+
+test('rangeLabel formats same-month, cross-month, and cross-year ranges', () => {
+  assert.equal(c.rangeLabel(c.gridDaysFor(2026, 12, 14, 4)), 'Dec 14 – 17, 2026');
+  assert.equal(c.rangeLabel(c.gridDaysFor(2026, 12, 14, 3)), 'Dec 14 – 16, 2026');
+  assert.equal(c.rangeLabel(c.gridDaysFor(2026, 11, 29, 4)), 'Nov 29 – Dec 2, 2026');
+  assert.equal(c.rangeLabel(c.gridDaysFor(2026, 12, 30, 4)), 'Dec 30, 2026 – Jan 2, 2027');
+});
