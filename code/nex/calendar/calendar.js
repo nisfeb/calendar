@@ -153,7 +153,8 @@ function loadCals() {
       if (back.classList.contains('open') && !editCtx && !colorTouched && sel.value) {
         fColor.value = hex6(calColor(sel.value));
       }
-      syncCallPrompt();
+      if (typeof renderCallUI === 'function' && back && back.classList.contains('open')) renderCallUI();
+      if (typeof syncCallPrompt === 'function') syncCallPrompt();
     })
     .catch(function() {});
   // the views wait on this: a request that never answers holds them 4 s,
@@ -406,6 +407,81 @@ function rangeLabel(days) {
   var a = days[0], b = days[days.length - 1];
   return MN[a.m - 1].slice(0, 3) + ' ' + a.d + (a.y === b.y ? '' : ', ' + a.y) + ' – ' +
     (a.m === b.m && a.y === b.y ? '' : MN[b.m - 1].slice(0, 3) + ' ') + b.d + ', ' + b.y;
+}
+
+// ---- modal pure helpers (tested in tests/js/event-modal.test.cjs) ----
+
+function parseHHMM(str) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec((str || '').trim());
+  if (!m) return null;
+  var hh = +m[1], mm = +m[2];
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+function formatHHMM(mins) {
+  var m = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
+}
+function endTimeFromStartDur(startStr, durMin) {
+  var s = parseHHMM(startStr);
+  if (s === null) s = 9 * 60;
+  var d = Math.max(0, Math.round(Number(durMin) || 0));
+  var total = s + d;
+  return { end: formatHHMM(total), extraDays: Math.floor(total / 1440) };
+}
+function durFromStartEnd(startStr, endStr) {
+  var s = parseHHMM(startStr), e = parseHHMM(endStr);
+  if (s === null || e === null) return null;
+  if (e === s) return 0;
+  return e > s ? e - s : e + 1440 - s;
+}
+function formatDurBadge(durMin) {
+  var d = Math.max(0, Math.round(Number(durMin) || 0));
+  if (d === 0) return 'Instant';
+  var days = Math.floor(d / 1440), rem = d % 1440;
+  var hrs = Math.floor(rem / 60), mins = rem % 60;
+  var out = [];
+  if (days) out.push(days + 'd');
+  if (hrs) out.push(hrs + 'h');
+  if (mins) out.push(mins + 'm');
+  return out.join(' ');
+}
+function parseYmd(str) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((str || '').trim());
+  if (!m) return null;
+  var y = +m[1], mo = +m[2], d = +m[3];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return { y: y, m: mo, d: d };
+}
+function endDateFromStartSpan(startYmd, spanDays) {
+  var p = parseYmd(startYmd);
+  if (!p) return '';
+  var span = Math.max(1, Math.round(Number(spanDays) || 1));
+  var e = unserial(serial(p.y, p.m, p.d) + span - 1);
+  return e.y + '-' + ('0' + e.m).slice(-2) + '-' + ('0' + e.d).slice(-2);
+}
+function spanFromStartEndDates(startYmd, endYmd) {
+  var a = parseYmd(startYmd), b = parseYmd(endYmd);
+  if (!a || !b) return null;
+  return serial(b.y, b.m, b.d) - serial(a.y, a.m, a.d) + 1;
+}
+function conferenceProvider(url, talonRoom) {
+  var u = (url || '').trim();
+  if (talonRoom || /\/join\/#/.test(u) || /\/apps\/trunk\/call\//i.test(u)) {
+    return { kind: 'talon', label: 'Trunk / Groundwire call' };
+  }
+  if (/^https?:\/\/meet\.google\.com\b/i.test(u)) return { kind: 'meet', label: 'Google Meet' };
+  if (/^https?:\/\/([\w-]+\.)?zoom\.us\b/i.test(u)) return { kind: 'zoom', label: 'Zoom meeting' };
+  if (/^https?:\/\/teams\.microsoft\.com\b/i.test(u)) return { kind: 'teams', label: 'Microsoft Teams' };
+  return { kind: 'link', label: 'Video call' };
+}
+function firstWritableGoogleCal(cals) {
+  var keys = Object.keys(cals || {});
+  for (var i = 0; i < keys.length; i++) {
+    var c = cals[keys[i]];
+    if (c && c.kind === 'google' && !c.readonly) return keys[i];
+  }
+  return '';
 }
 
 // ---- shared chrome ------------------------------------------------
@@ -1313,6 +1389,7 @@ var KIND_HINT = {
 };
 
 var cat = 'timed';
+var lastEventCat = 'timed';
 
 function syncFields() {
   var k = kindSel.value;
@@ -1343,14 +1420,26 @@ function syncFields() {
 kindSel.onchange = syncFields;
 
 var seg = document.getElementById('cat-seg');
+var fAllday = document.getElementById('f-allday');
 function setCat(c) {
   cat = c;
-  document.getElementById('modal-title').textContent = (editCtx ? 'Edit ' : 'New ') + (c === 'todo' ? 'Task' : 'Event');
+  if (c === 'timed' || c === 'allday') lastEventCat = c;
+  var noun = c === 'todo' ? 'Task' : c === 'date' ? 'Birthday' : 'Event';
+  document.getElementById('modal-title').textContent = (editCtx ? 'Edit ' : 'New ') + noun;
+  var tab = (c === 'timed' || c === 'allday') ? 'event' : c;
   seg.querySelectorAll('.seg-btn').forEach(function(b) {
-    b.classList.toggle('on', b.dataset.cat === c);
+    var active = (b.dataset.tab || b.dataset.cat) === tab;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+  if (fAllday) fAllday.checked = (c === 'allday');
   syncFields();
+  if (typeof syncTimeUI === 'function') syncTimeUI();
+  if (typeof renderCallUI === 'function') renderCallUI();
   renderAlarms();
+}
+if (fAllday) {
+  fAllday.onchange = function() { setCat(fAllday.checked ? 'allday' : 'timed'); };
 }
 
 // ---- reminders in the form ------------------------------------------
@@ -1423,7 +1512,9 @@ document.getElementById('f-alarm-ok').onclick = function() {
   }
 };
 seg.querySelectorAll('.seg-btn').forEach(function(b) {
-  b.onclick = function() { setCat(b.dataset.cat); };
+  b.onclick = function() {
+    setCat(b.dataset.tab === 'event' ? lastEventCat : b.dataset.cat);
+  };
 });
 
 var zoneSel = document.getElementById('f-zone');
@@ -2292,18 +2383,103 @@ var fCal = document.getElementById('f-cal');
 fColor.addEventListener('input', function() { colorTouched = true; });
 fCal.addEventListener('change', function() {
   if (!colorTouched && !(editCtx && editCtx.meta.color)) fColor.value = hex6(calColor(fCal.value));
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
   syncCallPrompt();
 });
 
-// the video call select: Keep only while the event has a link, a call
-// asked for and not made yet shows as asked
+// ---- Google Calendar-style date/time & duration controls ------------
+var fDateEl = document.getElementById('f-date');
+var fTimeEl = document.getElementById('f-time');
+var fEndTimeEl = document.getElementById('f-end-time');
+var fDurEl = document.getElementById('f-dur');
+var fDurBtn = document.getElementById('f-dur-btn');
+var fDurRow = document.getElementById('f-dur-row');
+var fEndDateEl = document.getElementById('f-end-date');
+var fDaysNEl = document.getElementById('f-days-n');
+var fDaysBadge = document.getElementById('f-days-badge');
+var fZoneBtn = document.getElementById('f-zone-btn');
+var fZoneWrap = document.getElementById('f-zone-wrap');
+
+function syncEndFromDur() {
+  var dur = Math.max(0, Math.round(Number(fDurEl.value) || 0));
+  var res = endTimeFromStartDur(fTimeEl.value, dur);
+  fEndTimeEl.value = res.end;
+  fDurBtn.textContent = formatDurBadge(dur) + (res.extraDays ? ' (+' + res.extraDays + 'd)' : '');
+}
+function syncEndDateFromSpan() {
+  var span = Math.max(1, Math.round(Number(fDaysNEl.value) || 1));
+  var end = endDateFromStartSpan(fDateEl.value, span);
+  if (end) fEndDateEl.value = end;
+  fDaysBadge.textContent = span > 1 ? span + ' days' : '';
+}
+function syncTimeUI() {
+  syncEndFromDur();
+  syncEndDateFromSpan();
+}
+fTimeEl.addEventListener('input', syncEndFromDur);
+fTimeEl.addEventListener('change', syncEndFromDur);
+fDurEl.addEventListener('input', syncEndFromDur);
+fDurEl.addEventListener('change', syncEndFromDur);
+fEndTimeEl.addEventListener('change', function() {
+  var d = durFromStartEnd(fTimeEl.value, fEndTimeEl.value);
+  if (d === null) return;
+  fDurEl.value = d;
+  syncEndFromDur();
+});
+fEndTimeEl.addEventListener('input', function() {
+  var d = durFromStartEnd(fTimeEl.value, fEndTimeEl.value);
+  if (d === null) return;
+  fDurEl.value = d;
+  var res = endTimeFromStartDur(fTimeEl.value, d);
+  fDurBtn.textContent = formatDurBadge(d) + (res.extraDays ? ' (+' + res.extraDays + 'd)' : '');
+});
+fDurBtn.onclick = function() {
+  var open = fDurRow.classList.toggle('hidden') === false;
+  fDurBtn.classList.toggle('active', open);
+  if (open) fDurEl.focus();
+};
+fDateEl.addEventListener('input', syncEndDateFromSpan);
+fDateEl.addEventListener('change', syncEndDateFromSpan);
+fDaysNEl.addEventListener('input', syncEndDateFromSpan);
+fDaysNEl.addEventListener('change', syncEndDateFromSpan);
+function onEndDateChanged() {
+  var span = spanFromStartEndDates(fDateEl.value, fEndDateEl.value);
+  if (span === null) return;
+  if (span < 1) {
+    fDaysNEl.value = 1;
+    fEndDateEl.value = fDateEl.value;
+    fDaysBadge.textContent = '';
+  } else {
+    fDaysNEl.value = span;
+    fDaysBadge.textContent = span > 1 ? span + ' days' : '';
+  }
+}
+fEndDateEl.addEventListener('input', onEndDateChanged);
+fEndDateEl.addEventListener('change', onEndDateChanged);
+fZoneBtn.onclick = function() {
+  var open = fZoneWrap.classList.toggle('hidden') === false;
+  syncTimeLabel();
+  if (open) zoneSel.focus();
+};
+
+// ---- 1-click video conferencing (Trunk/Groundwire call & Google Meet) ----
 var fCall = document.getElementById('f-call');
 var fCallPrompt = document.getElementById('f-call-prompt');
 var fCallPromptText = document.getElementById('f-call-prompt-text');
 var fCallConnect = document.getElementById('f-call-connect');
+var callLink = '';
+var callTalonRoom = '';
+var callHintText = '';
+var callHintWarn = false;
+var meetPromptShown = false;
+var copyTimer = null;
+
 function syncCallPrompt() {
   if (!fCall || !fCallPrompt) return;
-  var p = googleMeetPrompt(cat, fCall.value, fCal.value, CALS, googleSettings);
+  var effCall = fCall.value || (meetPromptShown ? 'meet' : '');
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var p = googleMeetPrompt(cat, effCall, fCal.value, CALS, gStatus);
   if (!p) {
     fCallPrompt.classList.add('hidden');
     fCallPromptText.textContent = '';
@@ -2321,18 +2497,190 @@ function syncCallPrompt() {
   }
   fCallPrompt.classList.remove('hidden');
 }
-fCall.addEventListener('change', function() {
-  if (fCall.value === 'meet' && !googleSettings) loadGoogleStatus();
-  syncCallPrompt();
-});
-fCallConnect.addEventListener('click', function(e) {
-  e.preventDefault();
-  openGoogleSettings();
-});
+if (fCallConnect) {
+  fCallConnect.addEventListener('click', function(e) {
+    e.preventDefault();
+    openGoogleSettings();
+  });
+}
+
 function setCallSelect(m) {
-  fCall.querySelector('option[value="keep"]').hidden = !m.conference;
-  fCall.value = m.conference ? 'keep' : (m.call || '');
+  m = m || {};
+  callLink = m.conference || '';
+  callTalonRoom = m.talon_room || '';
+  callHintText = '';
+  callHintWarn = false;
+  meetPromptShown = false;
+  fCall.querySelector('option[value="keep"]').hidden = !callLink;
+  fCall.value = callLink ? 'keep' : (m.call || '');
+  renderCallUI();
   syncCallPrompt();
+}
+function renderCallUI() {
+  var val = fCall.value;
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var disconnected = !!(gStatus && !gStatus.connected);
+  var curCal = CALS[fCal.value];
+  var isGoogle = !!(curCal && curCal.kind === 'google' && !curCal.readonly);
+  var hasGoogle = !!firstWritableGoogleCal(CALS);
+  var noneBox = document.getElementById('f-call-none');
+  var card = document.getElementById('f-call-card');
+  var provEl = document.getElementById('f-call-provider');
+  var linkEl = document.getElementById('f-call-link');
+  var subEl = document.getElementById('f-call-sub');
+  var copyBtn = document.getElementById('f-call-copy');
+  var hintEl = document.getElementById('f-call-hint');
+  var meetBtn = document.getElementById('f-call-meet');
+  var restoreBtn = document.getElementById('f-call-restore');
+
+  if (!val) {
+    noneBox.classList.remove('hidden');
+    card.classList.add('hidden');
+    card.classList.remove('warn');
+    meetBtn.classList.toggle('muted', disconnected || (!isGoogle && !(!editCtx && hasGoogle)));
+    restoreBtn.classList.toggle('hidden', !callLink);
+    hintEl.textContent = callHintText;
+    hintEl.classList.toggle('warn', callHintWarn);
+    return;
+  }
+  noneBox.classList.add('hidden');
+  card.classList.remove('hidden');
+  if (val === 'keep' && callLink) {
+    var p = conferenceProvider(callLink, callTalonRoom);
+    card.classList.remove('warn');
+    provEl.textContent = p.label;
+    linkEl.href = callLink;
+    linkEl.textContent = callLink;
+    linkEl.title = callLink;
+    linkEl.classList.remove('hidden');
+    subEl.textContent = '';
+    copyBtn.classList.remove('hidden');
+  } else if (val === 'talon') {
+    card.classList.remove('warn');
+    provEl.textContent = 'Trunk / Groundwire call';
+    linkEl.classList.add('hidden');
+    subEl.textContent = 'Shareable browser link will be created when you save';
+    copyBtn.classList.add('hidden');
+  } else if (val === 'meet') {
+    provEl.textContent = 'Google Meet';
+    linkEl.classList.add('hidden');
+    copyBtn.classList.add('hidden');
+    if (isGoogle && !disconnected) {
+      card.classList.remove('warn');
+      subEl.textContent = callHintText || 'Google Meet link will be created on sync';
+    } else {
+      card.classList.add('warn');
+      subEl.textContent = disconnected
+        ? 'Connect your Google account in Settings to create a Google Meet link'
+        : 'Select a Google-linked calendar below to create a Google Meet link';
+    }
+  } else {
+    noneBox.classList.remove('hidden');
+    card.classList.add('hidden');
+  }
+}
+document.getElementById('f-call-talon').onclick = function() {
+  meetPromptShown = false;
+  fCall.value = 'talon';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-meet').onclick = function() {
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var disconnected = !!(gStatus && !gStatus.connected);
+  var curCal = CALS[fCal.value];
+  if (!disconnected && curCal && curCal.kind === 'google' && !curCal.readonly) {
+    meetPromptShown = false;
+    fCall.value = 'meet';
+    callHintText = ''; callHintWarn = false;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  var gcal = firstWritableGoogleCal(CALS);
+  if (!disconnected && !editCtx && gcal) {
+    meetPromptShown = false;
+    fCal.value = gcal;
+    if (!colorTouched) fColor.value = hex6(calColor(gcal));
+    fCall.value = 'meet';
+    callHintText = 'Using ' + (CALS[gcal].name || gcal) + ' · Meet link created on sync';
+    callHintWarn = false;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  if (!disconnected && editCtx && gcal) {
+    meetPromptShown = false;
+    callHintText = 'Switch this event to a Google-linked calendar below to use Google Meet.';
+    callHintWarn = true;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  if (typeof loadGoogleStatus === 'function' && !gStatus) loadGoogleStatus();
+  if (fCallPrompt) {
+    meetPromptShown = true;
+    callHintText = ''; callHintWarn = false;
+  } else {
+    callHintText = 'Link a Google calendar in Settings to create Google Meet links.';
+    callHintWarn = true;
+  }
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-remove').onclick = function() {
+  meetPromptShown = false;
+  fCall.value = '';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-restore').onclick = function() {
+  if (!callLink) return;
+  meetPromptShown = false;
+  fCall.value = 'keep';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-copy').onclick = function() {
+  if (!callLink) return;
+  var btn = this;
+  var mark = function() {
+    btn.classList.add('copied');
+    btn.title = 'Copied!';
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(function() { btn.classList.remove('copied'); btn.title = 'Copy meeting link'; }, 1500);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(callLink).then(mark, function() { toast('Clipboard unavailable'); });
+  } else {
+    toast('Clipboard unavailable');
+  }
+};
+fCall.addEventListener('change', function() {
+  meetPromptShown = false;
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  if (fCall.value === 'meet' && typeof loadGoogleStatus === 'function' && !gStatus) loadGoogleStatus();
+  renderCallUI();
+  syncCallPrompt();
+});
+
+function renderGuestPills(m) {
+  var box = document.getElementById('f-guests-pills');
+  box.innerHTML = '';
+  var others = objs(m && m.guests).concat(objs(m && m.ships)).filter(function(g) { return !g.self && (g.name || g.email || g.ship); });
+  others.forEach(function(g) {
+    var pill = document.createElement('span');
+    pill.className = 'guest-pill';
+    pill.textContent = g.name || g.email || g.ship;
+    var st = document.createElement('span');
+    st.className = 'gp-st';
+    st.textContent = '· ' + (GUEST_ST[g.status] || 'no answer');
+    pill.appendChild(st);
+    box.appendChild(pill);
+  });
 }
 
 // the priority select: None, High, Medium, Low, plus the task's own number
@@ -2385,6 +2733,10 @@ trapTab(document.getElementById('modal'));
 function syncTimeLabel() {
   var z = zoneSel.value, mine = CFG.zone || 'UTC', shown = z === 'none' ? 'UTC' : z || mine;
   document.getElementById('lbl-time').textContent = shown === mine ? 'At time' : 'At time (' + shown + ')';
+  if (fZoneBtn) {
+    fZoneBtn.textContent = z ? (z === 'none' ? 'UTC' : z) : 'Time zone';
+    fZoneBtn.classList.toggle('active', !!z || (fZoneWrap && !fZoneWrap.classList.contains('hidden')));
+  }
 }
 zoneSel.addEventListener('change', syncTimeLabel);
 // Enter in a field saves, Ctrl or Cmd+Enter in the note. Not in a select,
@@ -2402,6 +2754,7 @@ function openModal(opts) {
   if (Date.now() - modalClosedAt < 400) return;
   opts = opts || {};
   editCtx = null;
+  lastEventCat = 'timed';
   fAlarms = [];
   setPriSelect(0);
   keptKindOption('');
@@ -2412,12 +2765,16 @@ function openModal(opts) {
   document.getElementById('f-note').value = '';
   document.getElementById('f-loc').value = '';
   document.getElementById('f-guests').value = '';
+  renderGuestPills(null);
+  fCal.value = pickCal(CALS, 'default');
   setCallSelect({});
   document.getElementById('f-tags').value = '';
   document.getElementById('f-count').value = 0;
   document.getElementById('f-until').value = '';
   document.getElementById('f-days-n').value = 1;
   document.getElementById('f-dur').value = 60;
+  fDurRow.classList.add('hidden');
+  fDurBtn.classList.remove('active');
   document.getElementById('f-bmonth').value = p.m;
   document.getElementById('f-bday').value = p.d;
   document.getElementById('f-time').value = opts.time || '09:00';
@@ -2432,7 +2789,7 @@ function openModal(opts) {
   dowSel.value = w;
   keptZoneOption('');
   zoneSel.value = '';
-  fCal.value = pickCal(CALS, 'default');
+  fZoneWrap.classList.add('hidden');
   fColor.value = hex6(calColor(fCal.value));
   colorTouched = false;
   document.getElementById('f-due').value = '';
@@ -2465,11 +2822,15 @@ function openEdit(d, target) {
   document.getElementById('f-note').value = dm.note || '';
   document.getElementById('f-loc').value = dm.location || '';
   document.getElementById('f-guests').value = guestText(objs(dm.guests).concat(objs(dm.ships)));
+  renderGuestPills(dm);
+  if (d.cal) fCal.value = d.cal;
   setCallSelect(dm);
   document.getElementById('f-tags').value = (dm.tags || []).join(', ');
-  if (d.cal) fCal.value = d.cal;
   fColor.value = hex6(safeColor(dm.color) || calColor(d.cal));
   colorTouched = false;
+  fDurRow.classList.add('hidden');
+  fDurBtn.classList.remove('active');
+  fZoneWrap.classList.add('hidden');
   document.getElementById('f-due').value = '';
   document.getElementById('f-done').checked = false;
   // what another form left: a priority, a birthday's day. A task and a
@@ -2545,7 +2906,9 @@ function openEdit(d, target) {
   showModal();
 }
 
-document.getElementById('add-btn').onclick = function() { openModal(); };
+document.getElementById('add-btn').onclick = function() {
+  openModal(state.view === 'tasks' ? { cat: 'todo' } : {});
+};
 // a repeat ends after a count or by a date, not both: setting one clears
 // the other
 document.getElementById('f-until').addEventListener('input', function(e) { if (e.target.value) document.getElementById('f-count').value = 0; });
@@ -2672,9 +3035,10 @@ fSave.onclick = function() {
   // has; any other choice drops it, and a Talon room with it
   var call = fCall.value;
   if (cat === 'timed' && call !== 'keep') {
-    if (call === 'meet' && !(CALS[fCal.value] && CALS[fCal.value].kind === 'google')) {
+    var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+    if (call === 'meet' && (!(CALS[fCal.value] && CALS[fCal.value].kind === 'google') || (gStatus && !gStatus.connected))) {
       syncCallPrompt();
-      var mp = googleMeetPrompt(cat, call, fCal.value, CALS, googleSettings);
+      var mp = googleMeetPrompt(cat, call, fCal.value, CALS, gStatus);
       if (mp && mp.action) {
         st.textContent = mp.text + ' ';
         var link = document.createElement('a');
@@ -2845,6 +3209,7 @@ document.querySelectorAll('input[name="scope"]').forEach(function(r) {
     if (cat === 'timed' && timedStart(kindSel.value)) {
       document.getElementById('f-time').value = all ? editCtx.startTime : pad2(editCtx.occ.hh) + ':' + pad2(editCtx.occ.mm);
     }
+    syncTimeUI();
   };
 });
 
