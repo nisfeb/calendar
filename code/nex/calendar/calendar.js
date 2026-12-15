@@ -484,6 +484,253 @@ function firstWritableGoogleCal(cals) {
   return '';
 }
 
+// ---- drag-and-drop rescheduling (pure helpers) --------------------
+
+var DRAG_SNAP = 15;
+var DRAG_THRESHOLD = 5;
+var RR_CODES = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
+function msToUTC(ms) {
+  var d = new Date(ms);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
+           hh: d.getUTCHours(), mm: d.getUTCMinutes() };
+}
+// a recurring series: timed or all-day with a repeating kind
+function isSeries(ev) { return (ev.cat === 'timed' || ev.cat === 'allday') && ev.kind !== 'once'; }
+// the kinds whose start carries the time of day; the rest day-floor
+// it and take the time from their args
+function timedStart(k) { return k === 'once' || k === 'every' || k === 'rrule'; }
+// a wall clock in a given zone formatter, as a UTC moment
+function fromWallIn(y, m, d, hh, mm, fmt) {
+  var want = Date.UTC(y, m - 1, d, hh, mm), guess = want;
+  for (var i = 0; i < 2; i++) { var p = parts(guess, fmt); guess += want - Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm); }
+  return guess;
+}
+
+// only timed events on a writable calendar drag in the time grid
+function canDragEvent(ev) {
+  return !!ev && ev.cat === 'timed' && !ev.all && !calReadonly(ev.cal);
+}
+
+// which day column a pointer X falls in (clamped to first/last column)
+function colIndexFromX(rects, clientX) {
+  if (!rects || !rects.length) return 0;
+  if (clientX <= rects[0].left) return 0;
+  for (var i = 0; i < rects.length - 1; i++) {
+    if (clientX < (rects[i].right + rects[i + 1].left) / 2) return i;
+  }
+  return rects.length - 1;
+}
+
+// snap a dragged block's drop point to the grid and recover the event's
+// new start day serial and minute-of-day in the calendar's display zone
+function dragTarget(sers, colIdx, yPx, grabY, sliceOffsetMin, snap) {
+  snap = snap || DRAG_SNAP;
+  var ci = Math.max(0, Math.min(sers.length - 1, colIdx));
+  var rawSliceMin = yPx - (grabY || 0);
+  var snappedSliceMin = Math.round(rawSliceMin / snap) * snap;
+  var sliceMin = Math.max(0, Math.min(1440 - snap, snappedSliceMin));
+  var totalMin = sliceMin - (sliceOffsetMin || 0);
+  var dayShift = Math.floor(totalMin / 1440);
+  var startMin = ((totalMin % 1440) + 1440) % 1440;
+  return {
+    ser: sers[ci] + dayShift,
+    min: startMin,
+    colIdx: ci,
+    sliceMin: sliceMin
+  };
+}
+
+// convert a display-zone (day serial, minute-of-day) to the wall-clock
+// ms expected by the ship in the event's own timezone
+function wallMsInZone(ser, min, evZone, dispZone) {
+  var dt = unserial(ser);
+  var hh = Math.floor(min / 60), mm = min % 60;
+  var dz = dispZone || 'UTC';
+  var ez = (!evZone || evZone === 'none') ? 'UTC' : evZone;
+  if (ez === dz) return Date.UTC(dt.y, dt.m - 1, dt.d, hh, mm);
+  var instant = fromWallIn(dt.y, dt.m, dt.d, hh, mm, zoneFmt(dz));
+  var ep = parts(instant, zoneFmt(ez));
+  return Date.UTC(ep.y, ep.m - 1, ep.d, ep.hh, ep.mm);
+}
+
+// shift an RRULE text for a series-wide drag move; returns {ok, rrule}.
+// Same-day time changes keep any RRULE intact; cross-day shifts only
+// rewrite simple daily or single-weekday weekly rules.
+function shiftRruleForMove(rrule, deltaDays, newDow) {
+  if (!deltaDays) return { ok: true, rrule: rrule };
+  if (!rrule || typeof rrule !== 'string') return { ok: false };
+  var kvs = rrule.split(';').filter(Boolean);
+  var map = {};
+  for (var i = 0; i < kvs.length; i++) {
+    var eq = kvs[i].indexOf('=');
+    if (eq <= 0) return { ok: false };
+    map[kvs[i].slice(0, eq).toUpperCase()] = kvs[i].slice(eq + 1).toUpperCase();
+  }
+  if (map.UNTIL) return { ok: false };
+  if (map.INTERVAL && map.INTERVAL !== '1') return { ok: false };
+  var freq = map.FREQ;
+  var allowed = ['FREQ', 'COUNT', 'INTERVAL', 'WKST'];
+  if (freq === 'WEEKLY') allowed.push('BYDAY');
+  var keys = Object.keys(map);
+  for (var j = 0; j < keys.length; j++) {
+    if (allowed.indexOf(keys[j]) < 0) return { ok: false };
+  }
+  if (freq === 'DAILY') return { ok: true, rrule: rrule };
+  if (freq === 'WEEKLY') {
+    if (!map.BYDAY) return { ok: true, rrule: rrule };
+    var days = map.BYDAY.split(',');
+    if (days.length !== 1 || RR_CODES.indexOf(days[0]) < 0) return { ok: false };
+    var nextCode = RR_CODES[newDow];
+    var updated = kvs.map(function(kv) {
+      var eq2 = kv.indexOf('=');
+      return kv.slice(0, eq2).toUpperCase() === 'BYDAY' ? 'BYDAY=' + nextCode : kv;
+    }).join(';');
+    return { ok: true, rrule: updated };
+  }
+  return { ok: false };
+}
+
+function canShiftSeries(d, deltaDays) {
+  if (!d || !isSeries(d)) return false;
+  if (!deltaDays) return true;
+  if (d.kind === 'rrule') return shiftRruleForMove((d.args || {}).rrule, deltaDays, 0).ok;
+  if (d.kind === 'daily') return true;
+  if (d.kind === 'weekly') return Array.isArray((d.args || {}).days) && d.args.days.length === 1;
+  return false;
+}
+
+// build the ship poke (and optional undo poke) to reschedule event `d`
+// (from event.json) from occurrence instant `occMs` to `(targetSer, targetMin)`
+// in `dispZone`. Alarms are omitted so the ship keeps them intact.
+function buildMovePoke(d, occMs, targetSer, targetMin, scope, dispZone, idx) {
+  var evZone = d.zone || 'none';
+  var ez = evZone === 'none' ? 'UTC' : evZone;
+  var newStartMs = wallMsInZone(targetSer, targetMin, evZone, dispZone);
+  var durMs = d.fin === 'to'
+    ? Math.max(0, (d.end_ms || 0) - (d.start_ms || 0))
+    : Math.max(0, (d.dur_min || 0) * 6e4);
+  var durMin = Math.max(0, Math.round(durMs / 6e4));
+  var meta = Object.assign({}, d.meta || {});
+
+  function withFin(body, startMs, isOnce) {
+    if (isOnce && d.fin === 'to') {
+      body.fin = 'to';
+      body.end_ms = startMs + durMs;
+    } else {
+      body.fin = 'dur';
+      body.dur_min = durMin;
+    }
+    return body;
+  }
+
+  if (!isSeries(d)) {
+    var body = withFin({
+      action: 'edit-event',
+      id: d.id,
+      home: d.cal,
+      cal: d.cal,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: newStartMs,
+      zone: evZone,
+      meta: meta
+    }, newStartMs, true);
+    var undo = withFin({
+      action: 'edit-event',
+      id: d.id,
+      home: d.cal,
+      cal: d.cal,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: d.start_ms,
+      zone: evZone,
+      meta: meta
+    }, d.start_ms, true);
+    return { poke: body, undo: undo };
+  }
+
+  var effScope = scope || 'only';
+  if (effScope === 'following' && !idx) effScope = 'all';
+
+  if (effScope === 'only') {
+    var only = withFin({
+      action: 'edit-at',
+      id: d.id,
+      home: d.cal,
+      at_ms: occMs,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: newStartMs,
+      zone: evZone,
+      meta: meta
+    }, newStartMs, true);
+    return { poke: only, undo: null };
+  }
+
+  var op = parts(occMs, zoneFmt(ez));
+  var oldOccSer = serial(op.y, op.m, op.d);
+  var np = msToUTC(newStartMs);
+  var newSer = serial(np.y, np.m, np.d);
+  var deltaDays = newSer - oldOccSer;
+  var newDow = (new Date(newSer * MS_DAY).getUTCDay() + 6) % 7;
+  var newMin = np.hh * 60 + np.mm;
+
+  var args = Object.assign({}, d.args || {});
+  if (d.kind === 'rrule') {
+    var shifted = shiftRruleForMove(args.rrule, deltaDays, newDow);
+    if (!shifted.ok) return null;
+    args.rrule = shifted.rrule;
+  } else if (d.kind === 'weekly') {
+    if (deltaDays) {
+      if (!Array.isArray(args.days) || args.days.length !== 1) return null;
+      args.days = [WD[newDow]];
+    }
+    args.at = newMin;
+  } else if (d.kind === 'daily') {
+    args.at = newMin;
+  } else if (!timedStart(d.kind)) {
+    if (deltaDays) return null;
+    args.at = newMin;
+  } else if (deltaDays) {
+    return null;
+  }
+
+  var baseStartMs;
+  if (effScope === 'all') {
+    var sp = msToUTC(d.start_ms);
+    var shiftedBase = unserial(serial(sp.y, sp.m, sp.d) + deltaDays);
+    baseStartMs = timedStart(d.kind)
+      ? Date.UTC(shiftedBase.y, shiftedBase.m - 1, shiftedBase.d, np.hh, np.mm)
+      : Date.UTC(shiftedBase.y, shiftedBase.m - 1, shiftedBase.d);
+  } else {
+    baseStartMs = timedStart(d.kind)
+      ? newStartMs
+      : Date.UTC(np.y, np.m - 1, np.d);
+  }
+
+  var res = withFin({
+    action: effScope === 'following' ? 'split-event' : 'edit-event',
+    id: d.id,
+    home: d.cal,
+    cal: d.cal,
+    cat: 'timed',
+    kind: d.kind,
+    start_ms: baseStartMs,
+    args: args,
+    zone: evZone,
+    meta: meta
+  }, baseStartMs, false);
+
+  if (effScope === 'following') {
+    res.idx = idx;
+    if (d.count > 0) res.count = Math.max(1, d.count - (d.before || 0));
+  } else if (d.count > 0) {
+    res.count = d.count;
+  }
+  return { poke: res, undo: null };
+}
+
 // ---- shared chrome ------------------------------------------------
 
 var label = document.getElementById('month-label');
@@ -611,8 +858,6 @@ document.querySelectorAll('#pop-rsvp button').forEach(function(b) {
 function guestText(gs) {
   return (gs || []).filter(function(g) { return (g.email || g.ship) && !g.self; }).map(function(g) { return g.email || g.ship; }).join(', ');
 }
-// a recurring series: timed or all-day with a repeating kind
-function isSeries(ev) { return (ev.cat === 'timed' || ev.cat === 'allday') && ev.kind !== 'once'; }
 // after a change: the view and the tag list (a change may add a tag)
 function refresh() { loadTags(); load(); }
 // a poke is acknowledged before the ship reads it: look soon, and again
@@ -841,19 +1086,340 @@ var tgHead = document.getElementById('tg-head');
 var tgAllday = document.getElementById('tg-allday');
 var tgBody = document.getElementById('tg-body');
 var tgScroll = document.getElementById('tg-scroll');
+var timeRows = null;
+var timeN = 0;
+var dragState = null;
+var dragEndedAt = 0;
+var pendingMoves = 0;
+var moveBack = document.getElementById('move-back');
+var moveModal = document.getElementById('move-modal');
+var moveCancelFn = null;
+if (moveModal) trapTab(moveModal);
+if (moveBack) backdropClose(moveBack, function() { closeMoveModal(true); });
+
+function closeMoveModal(revert) {
+  if (!moveBack || !moveBack.classList.contains('open')) return;
+  moveBack.classList.remove('open');
+  var fn = moveCancelFn;
+  moveCancelFn = null;
+  if (revert && fn) fn();
+}
+
+function openMoveModal(ev, origL, target, d, whenLong, onPick, onCancel) {
+  if (!moveBack) { onPick('only'); return; }
+  var evZone = d.zone || 'none';
+  var ez = evZone === 'none' ? 'UTC' : evZone;
+  var op = parts(origL, zoneFmt(ez));
+  var newStartMs = wallMsInZone(target.ser, target.min, evZone, CFG.zone);
+  var np = msToUTC(newStartMs);
+  var deltaDays = serial(np.y, np.m, np.d) - serial(op.y, op.m, op.d);
+  var shiftable = canShiftSeries(d, deltaDays);
+
+  document.getElementById('move-title').textContent = 'Move "' + ev.name + '"?';
+  document.getElementById('move-when').textContent = whenLong;
+
+  var bOnly = document.getElementById('move-only');
+  var bFol = document.getElementById('move-following');
+  var bAll = document.getElementById('move-all');
+  var bCan = document.getElementById('move-cancel');
+
+  bFol.style.display = (shiftable && ev.idx > 0) ? '' : 'none';
+  bAll.style.display = shiftable ? '' : 'none';
+
+  moveCancelFn = onCancel;
+  bOnly.onclick = function() { closeMoveModal(false); onPick('only'); };
+  bFol.onclick = function() { closeMoveModal(false); onPick('following'); };
+  bAll.onclick = function() { closeMoveModal(false); onPick('all'); };
+  bCan.onclick = function() { closeMoveModal(true); };
+
+  moveBack.classList.add('open');
+  bOnly.focus();
+}
+
+function cancelDrag() {
+  if (!dragState) return;
+  var st = dragState;
+  dragState = null;
+  if (st.touchTimer) clearTimeout(st.touchTimer);
+  if (st.scrollTimer) clearInterval(st.scrollTimer);
+  window.removeEventListener('pointermove', st.onMove);
+  window.removeEventListener('pointerup', st.onUp);
+  window.removeEventListener('pointercancel', st.onCancel);
+  window.removeEventListener('blur', st.onCancel);
+  if (tgScroll && st.onScroll) tgScroll.removeEventListener('scroll', st.onScroll);
+  if (st.active) {
+    dragEndedAt = Date.now();
+    document.body.classList.remove('is-dragging');
+    if (st.blk) st.blk.classList.remove('dragging-src');
+    if (st.ghost && st.ghost.parentNode) st.ghost.parentNode.removeChild(st.ghost);
+    if (st.hlCol) st.hlCol.classList.remove('drop-target');
+    if (st.hlHead) st.hlHead.classList.remove('drop-target');
+  }
+}
+
+function commitBlockMove(ev, origL, origR, target, eventPromise) {
+  var dt = unserial(target.ser);
+  var hh = Math.floor(target.min / 60), mm = target.min % 60;
+  var durMs = Math.max(0, origR - origL);
+  var newL = fromWall(dt.y, dt.m, dt.d, hh, mm);
+  var newR = newL + durMs;
+  var seq = loadSeq;
+
+  var startP = { y: dt.y, m: dt.m, d: dt.d, hh: hh, mm: mm, ths: pad2(hh), tms: pad2(mm) };
+  var endP = parts(newR);
+  var whenShort = fmtDate(startP) + ' · ' + fmtTime(startP);
+  var whenLong = durMs
+    ? fmtDate(startP) + ' · ' + fmtTimeLong(startP) + ' – ' + fmtTimeLong(endP)
+    : fmtDate(startP) + ' · ' + fmtTimeLong(startP);
+
+  // Optimistic placement so the block settles at once
+  ev.l = newL;
+  ev.r = newR;
+  if (timeRows) renderTimeGrid(timeRows, timeN);
+
+  function revert() {
+    ev.l = origL;
+    ev.r = origR;
+    if (timeRows) {
+      for (var i = 0; i < timeRows.length; i++) {
+        var r = timeRows[i];
+        if (r === ev || (r.id === ev.id && r.cal === ev.cal && r.idx === ev.idx)) {
+          r.l = origL;
+          r.r = origR;
+        }
+      }
+      if (state.view !== 'month' && state.view !== 'tasks') renderTimeGrid(timeRows, timeN);
+    }
+  }
+
+  function sendMove(d, scope) {
+    var built = buildMovePoke(d, origL, target.ser, target.min, scope, CFG.zone, ev.idx);
+    if (!built) {
+      revert();
+      toast('Could not move "' + ev.name + '"');
+      return;
+    }
+    var savedAt = Date.now();
+    poke(built.poke, function(ok) {
+      if (!ok) {
+        revert();
+        toast('The ship did not answer: "' + ev.name + '" was not moved');
+        return;
+      }
+      if (built.undo) {
+        toast('Moved "' + ev.name + '" to ' + whenShort, function() {
+          revert();
+          poke(built.undo, function(uok) {
+            if (!uok) toast('The ship did not answer: could not undo move');
+            afterChange();
+          });
+        });
+      } else {
+        var msg = scope === 'all' ? 'Moved all occurrences of "' + ev.name + '"'
+          : scope === 'following' ? 'Moved this and following "' + ev.name + '"'
+          : 'Moved this occurrence of "' + ev.name + '" to ' + whenShort;
+        toast(msg);
+      }
+      afterChange();
+      setTimeout(function() { sayRefusal(ev.id, savedAt); }, 1500);
+    });
+  }
+
+  pendingMoves++;
+  eventPromise.then(function(d) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
+    if (!isSeries(d)) {
+      sendMove(d, 'all');
+      return;
+    }
+    if (seq !== loadSeq) {
+      revert();
+      toast('The view reloaded: "' + ev.name + '" was not moved');
+      return;
+    }
+    openMoveModal(ev, origL, target, d, whenLong, function(scope) {
+      sendMove(d, scope);
+    }, revert);
+  }, function(e) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
+    revert();
+    toast('Could not move "' + ev.name + '" (' + ((e && e.message) || 'failed') + ')');
+  });
+}
+
+function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, cols, sers, headEls) {
+  if (e.button !== 0 || !canDragEvent(ev) || dragState) return;
+  var blkRect = blk.getBoundingClientRect();
+  var blkHeight = Math.max(18, sliceEndMin - sliceStartMin);
+  var grabY = Math.max(0, Math.min(blkHeight, e.clientY - blkRect.top));
+  var startX = e.clientX, startY = e.clientY;
+  var origParts = parts(ev.l);
+  var origSer = pserial(origParts);
+  var origMin = origParts.hh * 60 + origParts.mm;
+  var durMs = Math.max(0, ev.r - ev.l);
+  var durMin = Math.round(durMs / 6e4);
+
+  var st = {
+    active: false,
+    blk: blk,
+    grabY: grabY,
+    lastX: startX,
+    lastY: startY,
+    target: null,
+    ghost: null,
+    ghostTime: null,
+    hlCol: null,
+    hlHead: null,
+    eventPromise: null,
+    touchTimer: null,
+    scrollTimer: null
+  };
+
+  function updatePreview() {
+    if (!st.active) return;
+    var rects = cols.map(function(col) { return col.getBoundingClientRect(); });
+    var ci = colIndexFromX(rects, st.lastX);
+    var yPx = st.lastY - rects[ci].top;
+    var target = dragTarget(sers, ci, yPx, st.grabY, sliceOffsetMin, DRAG_SNAP);
+    st.target = target;
+
+    var col = cols[target.colIdx];
+    var head = headEls[target.colIdx];
+    if (st.hlCol !== col) {
+      if (st.hlCol) st.hlCol.classList.remove('drop-target');
+      if (st.hlHead) st.hlHead.classList.remove('drop-target');
+      st.hlCol = col;
+      st.hlHead = head;
+      if (col) col.classList.add('drop-target');
+      if (head) head.classList.add('drop-target');
+    }
+    if (st.ghost.parentNode !== col) col.appendChild(st.ghost);
+    st.ghost.style.top = target.sliceMin + 'px';
+    var visDur = sliceOffsetMin ? blkHeight : Math.max(20, durMin);
+    st.ghost.style.height = Math.max(18, Math.min(1440 - target.sliceMin, visDur)) + 'px';
+
+    var dt = unserial(target.ser);
+    var hh = Math.floor(target.min / 60), mm = target.min % 60;
+    var sp = { y: dt.y, m: dt.m, d: dt.d, hh: hh, mm: mm, ths: pad2(hh), tms: pad2(mm) };
+    if (durMs > 0) {
+      var ep = parts(fromWall(dt.y, dt.m, dt.d, hh, mm) + durMs);
+      st.ghostTime.textContent = fmtTime(sp) + ' – ' + fmtTime(ep);
+    } else {
+      st.ghostTime.textContent = fmtTime(sp);
+    }
+  }
+
+  function activate() {
+    if (st.active || dragState !== st) return;
+    st.active = true;
+    hidePop();
+    var tip = document.getElementById('tipbox');
+    if (tip) tip.remove();
+    // Prefetch full event rule while the user is dragging
+    st.eventPromise = getJSON('/event.json?id=' + encodeURIComponent(ev.id) +
+      '&cal=' + encodeURIComponent(ev.cal || '') + '&idx=' + (ev.idx || 0));
+    st.eventPromise.catch(function() {});
+    document.body.classList.add('is-dragging');
+    blk.classList.add('dragging-src');
+    if (window.getSelection) {
+      var sel = window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    }
+
+    var ghost = document.createElement('div');
+    ghost.className = 'blk-ghost';
+    ghost.style.background = ev.color || '#4a6a8a';
+    ghost.style.color = ink(ev.color || '#4a6a8a');
+    var gt = document.createElement('div');
+    gt.className = 'blk-time';
+    ghost.appendChild(gt);
+    ghost.appendChild(document.createTextNode(ev.name));
+    st.ghost = ghost;
+    st.ghostTime = gt;
+
+    // Auto-scroll the time grid when dragging near top or bottom edge
+    if (tgScroll && typeof tgScroll.getBoundingClientRect === 'function') {
+      st.scrollTimer = setInterval(function() {
+        if (!st.active) return;
+        var sr = tgScroll.getBoundingClientRect();
+        var edge = 44;
+        var delta = 0;
+        if (st.lastY < sr.top + edge) delta = -12;
+        else if (st.lastY > sr.bottom - edge) delta = 12;
+        if (delta) {
+          var before = tgScroll.scrollTop;
+          tgScroll.scrollTop = before + delta;
+          if (tgScroll.scrollTop !== before) updatePreview();
+        }
+      }, 30);
+    }
+    updatePreview();
+  }
+
+  st.onMove = function(me) {
+    st.lastX = me.clientX;
+    st.lastY = me.clientY;
+    var dx = me.clientX - startX, dy = me.clientY - startY;
+    if (!st.active) {
+      if (e.pointerType === 'touch') {
+        if (dx * dx + dy * dy > 64) cancelDrag();
+        return;
+      }
+      if (dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD) return;
+      activate();
+      return;
+    }
+    updatePreview();
+  };
+
+  st.onUp = function(ue) {
+    if (!st.active) {
+      cancelDrag();
+      return;
+    }
+    st.lastX = ue.clientX;
+    st.lastY = ue.clientY;
+    updatePreview();
+    var target = st.target;
+    var evPromise = st.eventPromise;
+    cancelDrag();
+    if (!target || (target.ser === origSer && target.min === origMin)) return;
+    commitBlockMove(ev, ev.l, ev.r, target, evPromise);
+  };
+
+  st.onCancel = function() { cancelDrag(); };
+  st.onScroll = function() { updatePreview(); };
+
+  dragState = st;
+  window.addEventListener('pointermove', st.onMove);
+  window.addEventListener('pointerup', st.onUp);
+  window.addEventListener('pointercancel', st.onCancel);
+  window.addEventListener('blur', st.onCancel);
+  if (tgScroll && tgScroll.addEventListener) tgScroll.addEventListener('scroll', st.onScroll);
+
+  if (e.pointerType === 'touch') {
+    st.touchTimer = setTimeout(function() {
+      st.touchTimer = null;
+      activate();
+    }, 220);
+  }
+}
 
 function gridDays(n) {
   return gridDaysFor(state.y, state.m, state.d, n);
 }
 
 function renderTimeGrid(rows, n) {
+  cancelDrag();
+  timeRows = rows;
+  timeN = n;
   var days = gridDays(n);
   var sers = days.map(function(c) { return serial(c.y, c.m, c.d); });
   var today = pserial(parts(Date.now()));
 
   // header
   tgHead.innerHTML = '';
-  days.forEach(function(c) {
+  var headEls = days.map(function(c) {
     var el = document.createElement('div');
     var ser = serial(c.y, c.m, c.d);
     el.className = 'tg-day' + (ser === today ? ' today' : '') +
@@ -862,6 +1428,7 @@ function renderTimeGrid(rows, n) {
     el.onclick = function() { state.view = 'day'; state.y = c.y; state.m = c.m; state.d = c.d; load(); };
     if (ser === today) el.setAttribute('aria-current', 'date');
     tgHead.appendChild(pressable(el));
+    return el;
   });
 
   // all-day lane
@@ -897,6 +1464,7 @@ function renderTimeGrid(rows, n) {
       col.appendChild(line);
     }
     col.onclick = function(e) {
+      if (Date.now() - dragEndedAt < 300) return;
       if (e.target !== col && !e.target.classList.contains('hour-line')) return;
       var rect = col.getBoundingClientRect();
       var min = Math.max(0, Math.min(1410,
@@ -928,12 +1496,14 @@ function renderTimeGrid(rows, n) {
     var rp = parts(ev.r);
     var sSer = pserial(sp);
     var eSer = pserial(parts(Math.max(ev.l, ev.r - 1)));
+    var evStartMin = sp.hh * 60 + sp.mm;
     sers.forEach(function(ser, i) {
       if (ser < sSer || ser > eSer) return;
-      var sMin = (ser === sSer) ? sp.hh * 60 + sp.mm : 0;
+      var sMin = (ser === sSer) ? evStartMin : 0;
       var eMin = (ser === pserial(rp)) ? rp.hh * 60 + rp.mm : 1440;
       if (ev.l === ev.r) eMin = sMin;
-      perDay[i].push({ s: sMin, e: Math.max(eMin, sMin + 20), ev: ev });
+      var sliceOffsetMin = (ser - sSer) * 1440 + sMin - evStartMin;
+      perDay[i].push({ s: sMin, e: Math.max(eMin, sMin + 20), ev: ev, sliceOffsetMin: sliceOffsetMin });
     });
   });
 
@@ -955,8 +1525,26 @@ function renderTimeGrid(rows, n) {
       blk.title = it.ev.name + (it.ev.note ? ' — ' + it.ev.note : '');
       blk.onclick = function(e) {
         e.stopPropagation();
+        if (Date.now() - dragEndedAt < 300) return;
         showPop(it.ev, e.clientX + 6, e.clientY + 6);
       };
+      if (canDragEvent(it.ev)) {
+        blk.classList.add('draggable');
+        blk.addEventListener('pointerdown', function(e) {
+          startBlockDrag(e, blk, it.ev, it.s, it.e, it.sliceOffsetMin, cols, sers, headEls);
+        });
+        // touch-action: pan-y lets a quick swipe on a block scroll vertically,
+        // so once a long-press activates a drag we must cancel touchmove
+        // (pointermove.preventDefault() cannot stop browser scrolling).
+        blk.addEventListener('touchmove', function(e) {
+          if (dragState && dragState.blk === blk && dragState.active && e.cancelable) {
+            e.preventDefault();
+          }
+        }, { passive: false });
+        blk.addEventListener('contextmenu', function(e) {
+          if (dragState && dragState.blk === blk) e.preventDefault();
+        });
+      }
       cols[i].appendChild(pressable(blk));
     });
   });
@@ -1027,6 +1615,8 @@ var loadSeq = 0;
 var shownAt = '';
 
 function load() {
+  cancelDrag();
+  closeMoveModal(false);
   syncUrl();
   setLabel();
   if (loaderTimer) clearTimeout(loaderTimer);
@@ -1313,9 +1903,11 @@ taskSave.onclick = function() {
 };
 document.getElementById('task-name').addEventListener('keydown', function(e) { if (e.key === 'Enter') taskSave.onclick(); });
 
-// Escape closes whatever is open: the popover, then settings, then the form
+// Escape closes whatever is open: active drag, move scope, popover, settings, then the form
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
+  if (dragState) { cancelDrag(); return; }
+  if (moveBack && moveBack.classList.contains('open')) { closeMoveModal(true); return; }
   if (!pop.classList.contains('hidden')) { hidePop(); return; }
   if (settingsBack.classList.contains('open')) closeSettings();
   else if (back.classList.contains('open')) closeModal(true);
@@ -1323,7 +1915,8 @@ document.addEventListener('keydown', function(e) {
 
 document.addEventListener('keydown', function(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (back.classList.contains('open') || settingsBack.classList.contains('open')) return;
+  if (dragState || (moveBack && moveBack.classList.contains('open')) ||
+      back.classList.contains('open') || settingsBack.classList.contains('open')) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' ||
       e.target.tagName === 'TEXTAREA') return;
   if (state.view === 'tasks') {
@@ -1482,11 +2075,7 @@ function renderAlarms() {
   if (morning) morning.hidden = cat === 'timed';
 }
 // a wall clock in the calendar's zone, as a moment
-function fromWall(y, m, d, hh, mm) {
-  var want = Date.UTC(y, m - 1, d, hh, mm), guess = want;
-  for (var i = 0; i < 2; i++) { var p = parts(guess); guess += want - Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm); }
-  return guess;
-}
+function fromWall(y, m, d, hh, mm) { return fromWallIn(y, m, d, hh, mm, zfmt); }
 var alarmSel = document.getElementById('f-alarm-add');
 function alarmInputs(mode) {
   document.getElementById('f-alarm-custom').classList.toggle('hidden', mode !== 'custom');
@@ -2357,9 +2946,6 @@ var editCtx = null;
 // the kinds the form builds; an event of another kind (rrule from an
 // import or Google, cron from a raw poke) keeps its rule as it came
 var FORM_KINDS = ['once', 'daily', 'weekly', 'monthly', 'monthly-nth', 'yearly', 'every'];
-// the kinds whose start carries the time of day; the rest day-floor
-// it and take the time from their args
-function timedStart(k) { return k === 'once' || k === 'every' || k === 'rrule'; }
 function ymd(p) { return p.y + '-' + pad2(p.m) + '-' + pad2(p.d); }
 // input type=color takes #rrggbb only
 function hex6(c) { return /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#4a6a8a'; }
@@ -2799,12 +3385,6 @@ function openModal(opts) {
   showModal();
 }
 
-function msToUTC(ms) {
-  var d = new Date(ms);
-  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
-           hh: d.getUTCHours(), mm: d.getUTCMinutes() };
-}
-
 function openEdit(d, target) {
   var dm = d.meta || {};
   // what the form does not show rides along untouched: location, the
@@ -3217,7 +3797,9 @@ document.querySelectorAll('input[name="scope"]').forEach(function(r) {
 // and peers, new invitations, a new day. Not while something is open
 // that a redraw would disturb
 function wake() {
-  if (!state.y || document.hidden || !pop.classList.contains('hidden') ||
+  if (!state.y || document.hidden || dragState || pendingMoves > 0 ||
+      (moveBack && moveBack.classList.contains('open')) ||
+      !pop.classList.contains('hidden') ||
       back.classList.contains('open') || settingsBack.classList.contains('open')) return;
   refresh(); loadInvites();
 }

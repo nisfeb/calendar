@@ -86,6 +86,13 @@ body { font-family: -apple-system, system-ui, sans-serif; background: #111; colo
 .blk { position: absolute; border-radius: 7px; color: #fff; font-size: 11px; padding: 2px 5px; overflow: hidden; cursor: pointer; border: 1px solid rgba(0,0,0,0.35); }
 .blk:hover { filter: brightness(1.25); z-index: 6; }
 .blk .blk-time { font-size: 9px; opacity: 0.8; }
+.blk.draggable { cursor: grab; touch-action: pan-y; -webkit-touch-callout: none; }
+.blk.dragging-src { opacity: 0.3; pointer-events: none; }
+.blk-ghost { position: absolute; left: 2px; right: 2px; border-radius: 7px; font-size: 11px; padding: 2px 5px; overflow: hidden; pointer-events: none; z-index: 20; border: 1px solid rgba(255,255,255,0.25); outline: 2px solid #60a5fa; box-shadow: 0 6px 20px rgba(0,0,0,0.55); opacity: 0.94; }
+.blk-ghost .blk-time { font-size: 9px; opacity: 0.9; font-weight: 600; }
+.tg-col.drop-target { background: rgba(59, 130, 246, 0.08); }
+.tg-day.drop-target { background: rgba(59, 130, 246, 0.14); color: #93c5fd; }
+body.is-dragging, body.is-dragging * { cursor: grabbing !important; user-select: none !important; -webkit-user-select: none !important; }
 .now-line { position: absolute; left: 0; right: 0; height: 2px; background: #ef4444; z-index: 5; pointer-events: none; }
 .now-line::before { content: ''; position: absolute; left: -4px; top: -3px; width: 8px; height: 8px; border-radius: 50%; background: #ef4444; }
 
@@ -341,3 +348,11 @@ label.chk { display: flex; align-items: center; gap: 6px; padding-top: 8px; curs
 #toast { position: fixed; left: 50%; bottom: 18px; transform: translateX(-50%); background: #1f2937; color: #eee; border: 1px solid #374151; border-radius: 10px; padding: 8px 12px; font-size: 13px; z-index: 300; box-shadow: 0 4px 16px rgba(0,0,0,0.5); display: flex; gap: 10px; align-items: center; }
 #toast.hidden { display: none; }
 #conflicts-list a.fx { color: #93c5fd; text-decoration: none; }
+/* recurring event drag scope chooser */
+#move-back { display: none; position: fixed; inset: 0; background: rgba(0,0,0,0.6); z-index: 250; }
+#move-back.open { display: flex; align-items: center; justify-content: center; }
+#move-modal { background: #1a1a1a; border: 1px solid #333; border-radius: 14px; width: 90%; max-width: 320px; padding: 18px 20px; box-shadow: 0 12px 40px rgba(0,0,0,0.55); }
+#move-title { font-size: 14px; font-weight: 500; margin-bottom: 4px; }
+#move-when { font-size: 12px; color: #9aa3b2; margin-bottom: 14px; }
+#move-actions { display: flex; flex-direction: column; gap: 8px; }
+#move-actions .nav-btn { justify-content: center; width: 100%; }
