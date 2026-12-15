@@ -141,6 +141,10 @@ function createHarness({ nowMs = Date.UTC(2026, 11, 14, 14, 35), zone = 'UTC', s
     Intl, Math, URLSearchParams, Promise, console,
     Date: FakeDate,
     document,
+    window: { addEventListener() {}, removeEventListener() {} },
+    trapTab: () => {},
+    backdropClose: () => {},
+    syncDispZone: () => {},
     location: { pathname: '/apps/calendar', search },
     history: {
       replaceState: (_s, _t, u) => { urls.push(u); context.location.search = u.includes('?') ? u.slice(u.indexOf('?')) : ''; },

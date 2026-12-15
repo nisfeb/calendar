@@ -239,6 +239,33 @@ test('selecting Google Meet without a connected Google account displays prompt a
   assert.equal(prompt.classList.contains('hidden'), true);
 });
 
+test('clicking 1-click Add Google Meet button without connected Google account displays prompt and opens Google setup', () => {
+  const h = createHarness({ googleSettings: { connected: false, client_id: '' } });
+  const meetBtn = h.el('f-call-meet');
+  const prompt = h.el('f-call-prompt');
+  const text = h.el('f-call-prompt-text');
+  const link = h.el('f-call-connect');
+
+  assert.equal(prompt.classList.contains('hidden'), true);
+  meetBtn.dispatch('click');
+
+  assert.equal(h.el('f-call').value, '');
+  assert.equal(prompt.classList.contains('hidden'), false);
+  assert.match(text.textContent, /connected Google account/i);
+  assert.equal(link.classList.contains('hidden'), false);
+  assert.equal(link.textContent, 'Connect Google account');
+
+  const clickEvent = link.dispatch('click');
+  assert.equal(clickEvent.defaultPrevented, true);
+  assert.equal(h.stats().settingsOpened, 1);
+  assert.equal(h.el('google-sect').open, true);
+
+  // Clicking Add Trunk call dismisses the Meet prompt
+  h.el('f-call-talon').dispatch('click');
+  assert.equal(h.el('f-call').value, 'talon');
+  assert.equal(prompt.classList.contains('hidden'), true);
+});
+
 test('opening Google setup keeps OAuth instructions collapsed when a client_id is already saved', () => {
   const h = createHarness({ googleSettings: { connected: false, client_id: '123.apps.googleusercontent.com' } });
   h.el('f-call').value = 'meet';

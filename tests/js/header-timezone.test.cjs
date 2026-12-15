@@ -133,6 +133,8 @@ function harness(opts = {}) {
     loadTags: () => {},
     loadInvites: () => {},
     loadCals: () => {},
+    loadGoogleStatus: () => {},
+    VIEWS: ['month', 'week', '4day', '3day', 'day', 'tasks'],
     goToday: () => {},
     toast: (text, undo, label) => { toasts.push({ text, undo, label }); },
     alert: msg => { alerts.push(msg); },

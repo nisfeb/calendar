@@ -517,7 +517,7 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
     if (cb) cb(typeof pokeOk === 'function' ? pokeOk(body) : pokeOk);
   };
   vm.runInContext(
-    source.slice(source.indexOf('// ---- week / day view'), source.indexOf('// ---- view routing')),
+    source.slice(source.indexOf('// ---- week / multi-day / day view'), source.indexOf('// ---- view routing')),
     ctx
   );
 
