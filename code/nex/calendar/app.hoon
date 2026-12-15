@@ -35,7 +35,7 @@
         %-  pairs:enjs:format
         :~  title+s+'Calendar'
             info+s+'Events and schedules'
-            color+s+'#1E1B4B'
+            color+s+'#2b6cb0'
             image+s+'/grubbery/tiles/icon/calendar'
             href+s+'/apps/calendar'
             kind+s+'app'

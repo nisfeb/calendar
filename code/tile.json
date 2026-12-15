@@ -1,7 +1,7 @@
 {
   "title": "Calendar",
   "info": "Events and schedules",
-  "color": "#1E1B4B",
+  "color": "#2b6cb0",
   "image": "/grubbery/tiles/icon/calendar",
   "href": "/apps/calendar",
   "kind": "app"
