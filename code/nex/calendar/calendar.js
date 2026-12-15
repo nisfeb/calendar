@@ -1,4 +1,4 @@
-// calendar client: three projections (month / week / day) of one
+// calendar client: projections (month / week / 4-day / 3-day / day / tasks) of one
 // window.json contract, all display projected into the calendar's
 // configured zone (UTC until one is set, the zone new events get).
 
@@ -90,6 +90,16 @@ var CAPS = [];
 var CALS = {};
 function calColor(id) { var c = CALS[id]; return (c && c.color) || ''; }
 function calReadonly(id) { var c = CALS[id]; return !!(c && c.readonly); }
+// pick a writable calendar id: kept if still writable, else default, else first writable
+function pickCal(cals, kept) {
+  if (kept && cals[kept] && !cals[kept].readonly) return kept;
+  if (cals['default'] && !cals['default'].readonly) return 'default';
+  var keys = Object.keys(cals);
+  for (var i = 0; i < keys.length; i++) {
+    if (!cals[keys[i]].readonly) return keys[i];
+  }
+  return '';
+}
 // a color from another ship or service goes into style: only a hex one
 function safeColor(c) { return /^#[0-9a-f]{3,8}$/i.test(c || '') ? c : ''; }
 
@@ -138,8 +148,13 @@ function loadCals() {
         });
       });
       [sel, tsel, isel].forEach(function(el, i) {
-        el.value = CALS[kept[i]] && !CALS[kept[i]].readonly ? kept[i] : 'default';
+        el.value = pickCal(CALS, kept[i]);
       });
+      if (back.classList.contains('open') && !editCtx && !colorTouched && sel.value) {
+        fColor.value = hex6(calColor(sel.value));
+      }
+      if (typeof renderCallUI === 'function' && back && back.classList.contains('open')) renderCallUI();
+      if (typeof syncCallPrompt === 'function') syncCallPrompt();
     })
     .catch(function() {});
   // the views wait on this: a request that never answers holds them 4 s,
@@ -334,6 +349,388 @@ function dropJoinLine(note) {
   return (note || '').replace(/[\r\n]*^Join the call in any browser: https?:\/\/\S+$/gm, '').replace(/^[\r\n]+/, '');
 }
 
+// when Google Meet is chosen in the event dialog, explain what is
+// missing (and link into Google setup when the account or a linked
+// calendar is not ready) instead of silently doing nothing
+function googleMeetPrompt(cat, call, calId, cals, google) {
+  if (cat !== 'timed' || call !== 'meet') return null;
+  var map = cals || {};
+  var sel = calId ? map[calId] : null;
+  var selGoogle = !!(sel && sel.kind === 'google' && !sel.readonly);
+  var hasGoogle = Object.keys(map).some(function(id) {
+    var c = map[id];
+    return !!(c && c.kind === 'google' && !c.readonly);
+  });
+  if ((google && !google.connected) || (!google && !hasGoogle)) {
+    return { kind: 'connect', text: 'Google Meet requires a connected Google account.', action: 'Connect Google account' };
+  }
+  if (!hasGoogle) {
+    return { kind: 'link', text: 'Google Meet needs a linked Google calendar.', action: 'Link a Google calendar' };
+  }
+  if (!selGoogle) {
+    return { kind: 'pick-cal', text: 'Choose a linked Google calendar below to add a Google Meet.', action: '' };
+  }
+  return null;
+}
+
+// ---- views --------------------------------------------------------
+
+var VIEWS = ['month', 'week', '4day', '3day', 'day', 'tasks'];
+function viewDays(view) {
+  if (view === 'week') return 7;
+  if (view === '4day') return 4;
+  if (view === '3day') return 3;
+  if (view === 'day') return 1;
+  return 0;
+}
+function isTimeView(view) { return viewDays(view) > 0; }
+function gridDaysFor(y, m, d, n) {
+  var base = serial(y, m, d);
+  if (n === 7) {
+    var dow = (new Date(base * MS_DAY).getUTCDay() + 6) % 7;
+    base -= dow;
+  }
+  var out = [];
+  for (var i = 0; i < n; i++) out.push(unserial(base + i));
+  return out;
+}
+function stepDate(view, y, m, d, dir) {
+  if (view === 'month') {
+    var nm = m - 1 + dir;
+    return { y: y + Math.floor(nm / 12), m: ((nm % 12) + 12) % 12 + 1, d: 1 };
+  }
+  var days = viewDays(view);
+  if (!days) return { y: y, m: m, d: d };
+  return unserial(serial(y, m, d) + dir * days);
+}
+function rangeLabel(days) {
+  var a = days[0], b = days[days.length - 1];
+  return MN[a.m - 1].slice(0, 3) + ' ' + a.d + (a.y === b.y ? '' : ', ' + a.y) + ' – ' +
+    (a.m === b.m && a.y === b.y ? '' : MN[b.m - 1].slice(0, 3) + ' ') + b.d + ', ' + b.y;
+}
+
+// ---- modal pure helpers (tested in tests/js/event-modal.test.cjs) ----
+
+function parseHHMM(str) {
+  var m = /^(\d{1,2}):(\d{2})$/.exec((str || '').trim());
+  if (!m) return null;
+  var hh = +m[1], mm = +m[2];
+  if (hh < 0 || hh > 23 || mm < 0 || mm > 59) return null;
+  return hh * 60 + mm;
+}
+function formatHHMM(mins) {
+  var m = ((Math.round(mins) % 1440) + 1440) % 1440;
+  return ('0' + Math.floor(m / 60)).slice(-2) + ':' + ('0' + (m % 60)).slice(-2);
+}
+function endTimeFromStartDur(startStr, durMin) {
+  var s = parseHHMM(startStr);
+  if (s === null) s = 9 * 60;
+  var d = Math.max(0, Math.round(Number(durMin) || 0));
+  var total = s + d;
+  return { end: formatHHMM(total), extraDays: Math.floor(total / 1440) };
+}
+function durFromStartEnd(startStr, endStr) {
+  var s = parseHHMM(startStr), e = parseHHMM(endStr);
+  if (s === null || e === null) return null;
+  if (e === s) return 0;
+  return e > s ? e - s : e + 1440 - s;
+}
+function formatDurBadge(durMin) {
+  var d = Math.max(0, Math.round(Number(durMin) || 0));
+  if (d === 0) return 'Instant';
+  var days = Math.floor(d / 1440), rem = d % 1440;
+  var hrs = Math.floor(rem / 60), mins = rem % 60;
+  var out = [];
+  if (days) out.push(days + 'd');
+  if (hrs) out.push(hrs + 'h');
+  if (mins) out.push(mins + 'm');
+  return out.join(' ');
+}
+function parseYmd(str) {
+  var m = /^(\d{4})-(\d{2})-(\d{2})$/.exec((str || '').trim());
+  if (!m) return null;
+  var y = +m[1], mo = +m[2], d = +m[3];
+  if (mo < 1 || mo > 12 || d < 1 || d > 31) return null;
+  return { y: y, m: mo, d: d };
+}
+function endDateFromStartSpan(startYmd, spanDays) {
+  var p = parseYmd(startYmd);
+  if (!p) return '';
+  var span = Math.max(1, Math.round(Number(spanDays) || 1));
+  var e = unserial(serial(p.y, p.m, p.d) + span - 1);
+  return e.y + '-' + ('0' + e.m).slice(-2) + '-' + ('0' + e.d).slice(-2);
+}
+function spanFromStartEndDates(startYmd, endYmd) {
+  var a = parseYmd(startYmd), b = parseYmd(endYmd);
+  if (!a || !b) return null;
+  return serial(b.y, b.m, b.d) - serial(a.y, a.m, a.d) + 1;
+}
+function conferenceProvider(url, talonRoom) {
+  var u = (url || '').trim();
+  if (talonRoom || /\/join\/#/.test(u) || /\/apps\/trunk\/call\//i.test(u)) {
+    return { kind: 'talon', label: 'Trunk / Groundwire call' };
+  }
+  if (/^https?:\/\/meet\.google\.com\b/i.test(u)) return { kind: 'meet', label: 'Google Meet' };
+  if (/^https?:\/\/([\w-]+\.)?zoom\.us\b/i.test(u)) return { kind: 'zoom', label: 'Zoom meeting' };
+  if (/^https?:\/\/teams\.microsoft\.com\b/i.test(u)) return { kind: 'teams', label: 'Microsoft Teams' };
+  return { kind: 'link', label: 'Video call' };
+}
+function firstWritableGoogleCal(cals) {
+  var keys = Object.keys(cals || {});
+  for (var i = 0; i < keys.length; i++) {
+    var c = cals[keys[i]];
+    if (c && c.kind === 'google' && !c.readonly) return keys[i];
+  }
+  return '';
+}
+
+// ---- drag-and-drop rescheduling (pure helpers) --------------------
+
+var DRAG_SNAP = 15;
+var DRAG_THRESHOLD = 5;
+var RR_CODES = ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'];
+
+function msToUTC(ms) {
+  var d = new Date(ms);
+  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
+           hh: d.getUTCHours(), mm: d.getUTCMinutes() };
+}
+// a recurring series: timed or all-day with a repeating kind
+function isSeries(ev) { return (ev.cat === 'timed' || ev.cat === 'allday') && ev.kind !== 'once'; }
+// the kinds whose start carries the time of day; the rest day-floor
+// it and take the time from their args
+function timedStart(k) { return k === 'once' || k === 'every' || k === 'rrule'; }
+// a wall clock in a given zone formatter, as a UTC moment
+function fromWallIn(y, m, d, hh, mm, fmt) {
+  var want = Date.UTC(y, m - 1, d, hh, mm), guess = want;
+  for (var i = 0; i < 2; i++) { var p = parts(guess, fmt); guess += want - Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm); }
+  return guess;
+}
+
+// only timed events on a writable calendar drag in the time grid
+function canDragEvent(ev) {
+  return !!ev && ev.cat === 'timed' && !ev.all && !calReadonly(ev.cal);
+}
+
+// which day column a pointer X falls in (clamped to first/last column)
+function colIndexFromX(rects, clientX) {
+  if (!rects || !rects.length) return 0;
+  if (clientX <= rects[0].left) return 0;
+  for (var i = 0; i < rects.length - 1; i++) {
+    if (clientX < (rects[i].right + rects[i + 1].left) / 2) return i;
+  }
+  return rects.length - 1;
+}
+
+// snap a dragged block's drop point to the grid and recover the event's
+// new start day serial and minute-of-day in the calendar's display zone
+function dragTarget(sers, colIdx, yPx, grabY, sliceOffsetMin, snap) {
+  snap = snap || DRAG_SNAP;
+  var ci = Math.max(0, Math.min(sers.length - 1, colIdx));
+  var rawSliceMin = yPx - (grabY || 0);
+  var snappedSliceMin = Math.round(rawSliceMin / snap) * snap;
+  var sliceMin = Math.max(0, Math.min(1440 - snap, snappedSliceMin));
+  var totalMin = sliceMin - (sliceOffsetMin || 0);
+  var dayShift = Math.floor(totalMin / 1440);
+  var startMin = ((totalMin % 1440) + 1440) % 1440;
+  return {
+    ser: sers[ci] + dayShift,
+    min: startMin,
+    colIdx: ci,
+    sliceMin: sliceMin
+  };
+}
+
+// convert a display-zone (day serial, minute-of-day) to the wall-clock
+// ms expected by the ship in the event's own timezone
+function wallMsInZone(ser, min, evZone, dispZone) {
+  var dt = unserial(ser);
+  var hh = Math.floor(min / 60), mm = min % 60;
+  var dz = dispZone || 'UTC';
+  var ez = (!evZone || evZone === 'none') ? 'UTC' : evZone;
+  if (ez === dz) return Date.UTC(dt.y, dt.m - 1, dt.d, hh, mm);
+  var instant = fromWallIn(dt.y, dt.m, dt.d, hh, mm, zoneFmt(dz));
+  var ep = parts(instant, zoneFmt(ez));
+  return Date.UTC(ep.y, ep.m - 1, ep.d, ep.hh, ep.mm);
+}
+
+// shift an RRULE text for a series-wide drag move; returns {ok, rrule}.
+// Same-day time changes keep any RRULE intact; cross-day shifts only
+// rewrite simple daily or single-weekday weekly rules.
+function shiftRruleForMove(rrule, deltaDays, newDow) {
+  if (!deltaDays) return { ok: true, rrule: rrule };
+  if (!rrule || typeof rrule !== 'string') return { ok: false };
+  var kvs = rrule.split(';').filter(Boolean);
+  var map = {};
+  for (var i = 0; i < kvs.length; i++) {
+    var eq = kvs[i].indexOf('=');
+    if (eq <= 0) return { ok: false };
+    map[kvs[i].slice(0, eq).toUpperCase()] = kvs[i].slice(eq + 1).toUpperCase();
+  }
+  if (map.UNTIL) return { ok: false };
+  if (map.INTERVAL && map.INTERVAL !== '1') return { ok: false };
+  var freq = map.FREQ;
+  var allowed = ['FREQ', 'COUNT', 'INTERVAL', 'WKST'];
+  if (freq === 'WEEKLY') allowed.push('BYDAY');
+  var keys = Object.keys(map);
+  for (var j = 0; j < keys.length; j++) {
+    if (allowed.indexOf(keys[j]) < 0) return { ok: false };
+  }
+  if (freq === 'DAILY') return { ok: true, rrule: rrule };
+  if (freq === 'WEEKLY') {
+    if (!map.BYDAY) return { ok: true, rrule: rrule };
+    var days = map.BYDAY.split(',');
+    if (days.length !== 1 || RR_CODES.indexOf(days[0]) < 0) return { ok: false };
+    var nextCode = RR_CODES[newDow];
+    var updated = kvs.map(function(kv) {
+      var eq2 = kv.indexOf('=');
+      return kv.slice(0, eq2).toUpperCase() === 'BYDAY' ? 'BYDAY=' + nextCode : kv;
+    }).join(';');
+    return { ok: true, rrule: updated };
+  }
+  return { ok: false };
+}
+
+function canShiftSeries(d, deltaDays) {
+  if (!d || !isSeries(d)) return false;
+  if (!deltaDays) return true;
+  if (d.kind === 'rrule') return shiftRruleForMove((d.args || {}).rrule, deltaDays, 0).ok;
+  if (d.kind === 'daily') return true;
+  if (d.kind === 'weekly') return Array.isArray((d.args || {}).days) && d.args.days.length === 1;
+  return false;
+}
+
+// build the ship poke (and optional undo poke) to reschedule event `d`
+// (from event.json) from occurrence instant `occMs` to `(targetSer, targetMin)`
+// in `dispZone`. Alarms are omitted so the ship keeps them intact.
+function buildMovePoke(d, occMs, targetSer, targetMin, scope, dispZone, idx) {
+  var evZone = d.zone || 'none';
+  var ez = evZone === 'none' ? 'UTC' : evZone;
+  var newStartMs = wallMsInZone(targetSer, targetMin, evZone, dispZone);
+  var durMs = d.fin === 'to'
+    ? Math.max(0, (d.end_ms || 0) - (d.start_ms || 0))
+    : Math.max(0, (d.dur_min || 0) * 6e4);
+  var durMin = Math.max(0, Math.round(durMs / 6e4));
+  var meta = Object.assign({}, d.meta || {});
+
+  function withFin(body, startMs, isOnce) {
+    if (isOnce && d.fin === 'to') {
+      body.fin = 'to';
+      body.end_ms = startMs + durMs;
+    } else {
+      body.fin = 'dur';
+      body.dur_min = durMin;
+    }
+    return body;
+  }
+
+  if (!isSeries(d)) {
+    var body = withFin({
+      action: 'edit-event',
+      id: d.id,
+      home: d.cal,
+      cal: d.cal,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: newStartMs,
+      zone: evZone,
+      meta: meta
+    }, newStartMs, true);
+    var undo = withFin({
+      action: 'edit-event',
+      id: d.id,
+      home: d.cal,
+      cal: d.cal,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: d.start_ms,
+      zone: evZone,
+      meta: meta
+    }, d.start_ms, true);
+    return { poke: body, undo: undo };
+  }
+
+  var effScope = scope || 'only';
+  if (effScope === 'following' && !idx) effScope = 'all';
+
+  if (effScope === 'only') {
+    var only = withFin({
+      action: 'edit-at',
+      id: d.id,
+      home: d.cal,
+      at_ms: occMs,
+      cat: 'timed',
+      kind: 'once',
+      start_ms: newStartMs,
+      zone: evZone,
+      meta: meta
+    }, newStartMs, true);
+    return { poke: only, undo: null };
+  }
+
+  var op = parts(occMs, zoneFmt(ez));
+  var oldOccSer = serial(op.y, op.m, op.d);
+  var np = msToUTC(newStartMs);
+  var newSer = serial(np.y, np.m, np.d);
+  var deltaDays = newSer - oldOccSer;
+  var newDow = (new Date(newSer * MS_DAY).getUTCDay() + 6) % 7;
+  var newMin = np.hh * 60 + np.mm;
+
+  var args = Object.assign({}, d.args || {});
+  if (d.kind === 'rrule') {
+    var shifted = shiftRruleForMove(args.rrule, deltaDays, newDow);
+    if (!shifted.ok) return null;
+    args.rrule = shifted.rrule;
+  } else if (d.kind === 'weekly') {
+    if (deltaDays) {
+      if (!Array.isArray(args.days) || args.days.length !== 1) return null;
+      args.days = [WD[newDow]];
+    }
+    args.at = newMin;
+  } else if (d.kind === 'daily') {
+    args.at = newMin;
+  } else if (!timedStart(d.kind)) {
+    if (deltaDays) return null;
+    args.at = newMin;
+  } else if (deltaDays) {
+    return null;
+  }
+
+  var baseStartMs;
+  if (effScope === 'all') {
+    var sp = msToUTC(d.start_ms);
+    var shiftedBase = unserial(serial(sp.y, sp.m, sp.d) + deltaDays);
+    baseStartMs = timedStart(d.kind)
+      ? Date.UTC(shiftedBase.y, shiftedBase.m - 1, shiftedBase.d, np.hh, np.mm)
+      : Date.UTC(shiftedBase.y, shiftedBase.m - 1, shiftedBase.d);
+  } else {
+    baseStartMs = timedStart(d.kind)
+      ? newStartMs
+      : Date.UTC(np.y, np.m - 1, np.d);
+  }
+
+  var res = withFin({
+    action: effScope === 'following' ? 'split-event' : 'edit-event',
+    id: d.id,
+    home: d.cal,
+    cal: d.cal,
+    cat: 'timed',
+    kind: d.kind,
+    start_ms: baseStartMs,
+    args: args,
+    zone: evZone,
+    meta: meta
+  }, baseStartMs, false);
+
+  if (effScope === 'following') {
+    res.idx = idx;
+    if (d.count > 0) res.count = Math.max(1, d.count - (d.before || 0));
+  } else if (d.count > 0) {
+    res.count = d.count;
+  }
+  return { poke: res, undo: null };
+}
+
 // ---- shared chrome ------------------------------------------------
 
 var label = document.getElementById('month-label');
@@ -461,8 +858,6 @@ document.querySelectorAll('#pop-rsvp button').forEach(function(b) {
 function guestText(gs) {
   return (gs || []).filter(function(g) { return (g.email || g.ship) && !g.self; }).map(function(g) { return g.email || g.ship; }).join(', ');
 }
-// a recurring series: timed or all-day with a repeating kind
-function isSeries(ev) { return (ev.cat === 'timed' || ev.cat === 'allday') && ev.kind !== 'once'; }
 // after a change: the view and the tag list (a change may add a tag)
 function refresh() { loadTags(); load(); }
 // a poke is acknowledged before the ship reads it: look soon, and again
@@ -685,32 +1080,346 @@ window.addEventListener('resize', function() {
   }, 150);
 });
 
-// ---- week / day view ----------------------------------------------
+// ---- week / multi-day / day view ----------------------------------
 
 var tgHead = document.getElementById('tg-head');
 var tgAllday = document.getElementById('tg-allday');
 var tgBody = document.getElementById('tg-body');
 var tgScroll = document.getElementById('tg-scroll');
+var timeRows = null;
+var timeN = 0;
+var dragState = null;
+var dragEndedAt = 0;
+var pendingMoves = 0;
+var moveBack = document.getElementById('move-back');
+var moveModal = document.getElementById('move-modal');
+var moveCancelFn = null;
+if (moveModal) trapTab(moveModal);
+if (moveBack) backdropClose(moveBack, function() { closeMoveModal(true); });
+
+function closeMoveModal(revert) {
+  if (!moveBack || !moveBack.classList.contains('open')) return;
+  moveBack.classList.remove('open');
+  var fn = moveCancelFn;
+  moveCancelFn = null;
+  if (revert && fn) fn();
+}
+
+function openMoveModal(ev, origL, target, d, whenLong, onPick, onCancel) {
+  if (!moveBack) { onPick('only'); return; }
+  var evZone = d.zone || 'none';
+  var ez = evZone === 'none' ? 'UTC' : evZone;
+  var op = parts(origL, zoneFmt(ez));
+  var newStartMs = wallMsInZone(target.ser, target.min, evZone, CFG.zone);
+  var np = msToUTC(newStartMs);
+  var deltaDays = serial(np.y, np.m, np.d) - serial(op.y, op.m, op.d);
+  var shiftable = canShiftSeries(d, deltaDays);
+
+  document.getElementById('move-title').textContent = 'Move "' + ev.name + '"?';
+  document.getElementById('move-when').textContent = whenLong;
+
+  var bOnly = document.getElementById('move-only');
+  var bFol = document.getElementById('move-following');
+  var bAll = document.getElementById('move-all');
+  var bCan = document.getElementById('move-cancel');
+
+  bFol.style.display = (shiftable && ev.idx > 0) ? '' : 'none';
+  bAll.style.display = shiftable ? '' : 'none';
+
+  moveCancelFn = onCancel;
+  bOnly.onclick = function() { closeMoveModal(false); onPick('only'); };
+  bFol.onclick = function() { closeMoveModal(false); onPick('following'); };
+  bAll.onclick = function() { closeMoveModal(false); onPick('all'); };
+  bCan.onclick = function() { closeMoveModal(true); };
+
+  moveBack.classList.add('open');
+  bOnly.focus();
+}
+
+function cancelDrag() {
+  if (!dragState) return;
+  var st = dragState;
+  dragState = null;
+  if (st.touchTimer) clearTimeout(st.touchTimer);
+  if (st.scrollTimer) clearInterval(st.scrollTimer);
+  window.removeEventListener('pointermove', st.onMove);
+  window.removeEventListener('pointerup', st.onUp);
+  window.removeEventListener('pointercancel', st.onCancel);
+  window.removeEventListener('blur', st.onCancel);
+  if (tgScroll && st.onScroll) tgScroll.removeEventListener('scroll', st.onScroll);
+  if (st.active) {
+    dragEndedAt = Date.now();
+    document.body.classList.remove('is-dragging');
+    if (st.blk) st.blk.classList.remove('dragging-src');
+    if (st.ghost && st.ghost.parentNode) st.ghost.parentNode.removeChild(st.ghost);
+    if (st.hlCol) st.hlCol.classList.remove('drop-target');
+    if (st.hlHead) st.hlHead.classList.remove('drop-target');
+  }
+}
+
+function commitBlockMove(ev, origL, origR, target, eventPromise) {
+  var dt = unserial(target.ser);
+  var hh = Math.floor(target.min / 60), mm = target.min % 60;
+  var durMs = Math.max(0, origR - origL);
+  var newL = fromWall(dt.y, dt.m, dt.d, hh, mm);
+  var newR = newL + durMs;
+  var seq = loadSeq;
+
+  var startP = { y: dt.y, m: dt.m, d: dt.d, hh: hh, mm: mm, ths: pad2(hh), tms: pad2(mm) };
+  var endP = parts(newR);
+  var whenShort = fmtDate(startP) + ' · ' + fmtTime(startP);
+  var whenLong = durMs
+    ? fmtDate(startP) + ' · ' + fmtTimeLong(startP) + ' – ' + fmtTimeLong(endP)
+    : fmtDate(startP) + ' · ' + fmtTimeLong(startP);
+
+  // Optimistic placement so the block settles at once
+  ev.l = newL;
+  ev.r = newR;
+  if (timeRows) renderTimeGrid(timeRows, timeN);
+
+  function revert() {
+    ev.l = origL;
+    ev.r = origR;
+    if (timeRows) {
+      for (var i = 0; i < timeRows.length; i++) {
+        var r = timeRows[i];
+        if (r === ev || (r.id === ev.id && r.cal === ev.cal && r.idx === ev.idx)) {
+          r.l = origL;
+          r.r = origR;
+        }
+      }
+      if (state.view !== 'month' && state.view !== 'tasks') renderTimeGrid(timeRows, timeN);
+    }
+  }
+
+  function sendMove(d, scope) {
+    var built = buildMovePoke(d, origL, target.ser, target.min, scope, CFG.zone, ev.idx);
+    if (!built) {
+      revert();
+      toast('Could not move "' + ev.name + '"');
+      return;
+    }
+    var savedAt = Date.now();
+    poke(built.poke, function(ok) {
+      if (!ok) {
+        revert();
+        toast('The ship did not answer: "' + ev.name + '" was not moved');
+        return;
+      }
+      if (built.undo) {
+        toast('Moved "' + ev.name + '" to ' + whenShort, function() {
+          revert();
+          poke(built.undo, function(uok) {
+            if (!uok) toast('The ship did not answer: could not undo move');
+            afterChange();
+          });
+        });
+      } else {
+        var msg = scope === 'all' ? 'Moved all occurrences of "' + ev.name + '"'
+          : scope === 'following' ? 'Moved this and following "' + ev.name + '"'
+          : 'Moved this occurrence of "' + ev.name + '" to ' + whenShort;
+        toast(msg);
+      }
+      afterChange();
+      setTimeout(function() { sayRefusal(ev.id, savedAt); }, 1500);
+    });
+  }
+
+  pendingMoves++;
+  eventPromise.then(function(d) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
+    if (!isSeries(d)) {
+      sendMove(d, 'all');
+      return;
+    }
+    if (seq !== loadSeq) {
+      revert();
+      toast('The view reloaded: "' + ev.name + '" was not moved');
+      return;
+    }
+    openMoveModal(ev, origL, target, d, whenLong, function(scope) {
+      sendMove(d, scope);
+    }, revert);
+  }, function(e) {
+    pendingMoves = Math.max(0, pendingMoves - 1);
+    revert();
+    toast('Could not move "' + ev.name + '" (' + ((e && e.message) || 'failed') + ')');
+  });
+}
+
+function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, cols, sers, headEls) {
+  if (e.button !== 0 || !canDragEvent(ev) || dragState) return;
+  var blkRect = blk.getBoundingClientRect();
+  var blkHeight = Math.max(18, sliceEndMin - sliceStartMin);
+  var grabY = Math.max(0, Math.min(blkHeight, e.clientY - blkRect.top));
+  var startX = e.clientX, startY = e.clientY;
+  var origParts = parts(ev.l);
+  var origSer = pserial(origParts);
+  var origMin = origParts.hh * 60 + origParts.mm;
+  var durMs = Math.max(0, ev.r - ev.l);
+  var durMin = Math.round(durMs / 6e4);
+
+  var st = {
+    active: false,
+    blk: blk,
+    grabY: grabY,
+    lastX: startX,
+    lastY: startY,
+    target: null,
+    ghost: null,
+    ghostTime: null,
+    hlCol: null,
+    hlHead: null,
+    eventPromise: null,
+    touchTimer: null,
+    scrollTimer: null
+  };
+
+  function updatePreview() {
+    if (!st.active) return;
+    var rects = cols.map(function(col) { return col.getBoundingClientRect(); });
+    var ci = colIndexFromX(rects, st.lastX);
+    var yPx = st.lastY - rects[ci].top;
+    var target = dragTarget(sers, ci, yPx, st.grabY, sliceOffsetMin, DRAG_SNAP);
+    st.target = target;
+
+    var col = cols[target.colIdx];
+    var head = headEls[target.colIdx];
+    if (st.hlCol !== col) {
+      if (st.hlCol) st.hlCol.classList.remove('drop-target');
+      if (st.hlHead) st.hlHead.classList.remove('drop-target');
+      st.hlCol = col;
+      st.hlHead = head;
+      if (col) col.classList.add('drop-target');
+      if (head) head.classList.add('drop-target');
+    }
+    if (st.ghost.parentNode !== col) col.appendChild(st.ghost);
+    st.ghost.style.top = target.sliceMin + 'px';
+    var visDur = sliceOffsetMin ? blkHeight : Math.max(20, durMin);
+    st.ghost.style.height = Math.max(18, Math.min(1440 - target.sliceMin, visDur)) + 'px';
+
+    var dt = unserial(target.ser);
+    var hh = Math.floor(target.min / 60), mm = target.min % 60;
+    var sp = { y: dt.y, m: dt.m, d: dt.d, hh: hh, mm: mm, ths: pad2(hh), tms: pad2(mm) };
+    if (durMs > 0) {
+      var ep = parts(fromWall(dt.y, dt.m, dt.d, hh, mm) + durMs);
+      st.ghostTime.textContent = fmtTime(sp) + ' – ' + fmtTime(ep);
+    } else {
+      st.ghostTime.textContent = fmtTime(sp);
+    }
+  }
+
+  function activate() {
+    if (st.active || dragState !== st) return;
+    st.active = true;
+    hidePop();
+    var tip = document.getElementById('tipbox');
+    if (tip) tip.remove();
+    // Prefetch full event rule while the user is dragging
+    st.eventPromise = getJSON('/event.json?id=' + encodeURIComponent(ev.id) +
+      '&cal=' + encodeURIComponent(ev.cal || '') + '&idx=' + (ev.idx || 0));
+    st.eventPromise.catch(function() {});
+    document.body.classList.add('is-dragging');
+    blk.classList.add('dragging-src');
+    if (window.getSelection) {
+      var sel = window.getSelection();
+      if (sel && sel.removeAllRanges) sel.removeAllRanges();
+    }
+
+    var ghost = document.createElement('div');
+    ghost.className = 'blk-ghost';
+    ghost.style.background = ev.color || '#4a6a8a';
+    ghost.style.color = ink(ev.color || '#4a6a8a');
+    var gt = document.createElement('div');
+    gt.className = 'blk-time';
+    ghost.appendChild(gt);
+    ghost.appendChild(document.createTextNode(ev.name));
+    st.ghost = ghost;
+    st.ghostTime = gt;
+
+    // Auto-scroll the time grid when dragging near top or bottom edge
+    if (tgScroll && typeof tgScroll.getBoundingClientRect === 'function') {
+      st.scrollTimer = setInterval(function() {
+        if (!st.active) return;
+        var sr = tgScroll.getBoundingClientRect();
+        var edge = 44;
+        var delta = 0;
+        if (st.lastY < sr.top + edge) delta = -12;
+        else if (st.lastY > sr.bottom - edge) delta = 12;
+        if (delta) {
+          var before = tgScroll.scrollTop;
+          tgScroll.scrollTop = before + delta;
+          if (tgScroll.scrollTop !== before) updatePreview();
+        }
+      }, 30);
+    }
+    updatePreview();
+  }
+
+  st.onMove = function(me) {
+    st.lastX = me.clientX;
+    st.lastY = me.clientY;
+    var dx = me.clientX - startX, dy = me.clientY - startY;
+    if (!st.active) {
+      if (e.pointerType === 'touch') {
+        if (dx * dx + dy * dy > 64) cancelDrag();
+        return;
+      }
+      if (dx * dx + dy * dy < DRAG_THRESHOLD * DRAG_THRESHOLD) return;
+      activate();
+      return;
+    }
+    updatePreview();
+  };
+
+  st.onUp = function(ue) {
+    if (!st.active) {
+      cancelDrag();
+      return;
+    }
+    st.lastX = ue.clientX;
+    st.lastY = ue.clientY;
+    updatePreview();
+    var target = st.target;
+    var evPromise = st.eventPromise;
+    cancelDrag();
+    if (!target || (target.ser === origSer && target.min === origMin)) return;
+    commitBlockMove(ev, ev.l, ev.r, target, evPromise);
+  };
+
+  st.onCancel = function() { cancelDrag(); };
+  st.onScroll = function() { updatePreview(); };
+
+  dragState = st;
+  window.addEventListener('pointermove', st.onMove);
+  window.addEventListener('pointerup', st.onUp);
+  window.addEventListener('pointercancel', st.onCancel);
+  window.addEventListener('blur', st.onCancel);
+  if (tgScroll && tgScroll.addEventListener) tgScroll.addEventListener('scroll', st.onScroll);
+
+  if (e.pointerType === 'touch') {
+    st.touchTimer = setTimeout(function() {
+      st.touchTimer = null;
+      activate();
+    }, 220);
+  }
+}
 
 function gridDays(n) {
-  var base = serial(state.y, state.m, state.d);
-  if (n === 7) {
-    var dow = (new Date(base * MS_DAY).getUTCDay() + 6) % 7;
-    base -= dow;
-  }
-  var out = [];
-  for (var i = 0; i < n; i++) out.push(unserial(base + i));
-  return out;
+  return gridDaysFor(state.y, state.m, state.d, n);
 }
 
 function renderTimeGrid(rows, n) {
+  cancelDrag();
+  timeRows = rows;
+  timeN = n;
   var days = gridDays(n);
   var sers = days.map(function(c) { return serial(c.y, c.m, c.d); });
   var today = pserial(parts(Date.now()));
 
   // header
   tgHead.innerHTML = '';
-  days.forEach(function(c) {
+  var headEls = days.map(function(c) {
     var el = document.createElement('div');
     var ser = serial(c.y, c.m, c.d);
     el.className = 'tg-day' + (ser === today ? ' today' : '') +
@@ -719,6 +1428,7 @@ function renderTimeGrid(rows, n) {
     el.onclick = function() { state.view = 'day'; state.y = c.y; state.m = c.m; state.d = c.d; load(); };
     if (ser === today) el.setAttribute('aria-current', 'date');
     tgHead.appendChild(pressable(el));
+    return el;
   });
 
   // all-day lane
@@ -754,6 +1464,7 @@ function renderTimeGrid(rows, n) {
       col.appendChild(line);
     }
     col.onclick = function(e) {
+      if (Date.now() - dragEndedAt < 300) return;
       if (e.target !== col && !e.target.classList.contains('hour-line')) return;
       var rect = col.getBoundingClientRect();
       var min = Math.max(0, Math.min(1410,
@@ -785,12 +1496,14 @@ function renderTimeGrid(rows, n) {
     var rp = parts(ev.r);
     var sSer = pserial(sp);
     var eSer = pserial(parts(Math.max(ev.l, ev.r - 1)));
+    var evStartMin = sp.hh * 60 + sp.mm;
     sers.forEach(function(ser, i) {
       if (ser < sSer || ser > eSer) return;
-      var sMin = (ser === sSer) ? sp.hh * 60 + sp.mm : 0;
+      var sMin = (ser === sSer) ? evStartMin : 0;
       var eMin = (ser === pserial(rp)) ? rp.hh * 60 + rp.mm : 1440;
       if (ev.l === ev.r) eMin = sMin;
-      perDay[i].push({ s: sMin, e: Math.max(eMin, sMin + 20), ev: ev });
+      var sliceOffsetMin = (ser - sSer) * 1440 + sMin - evStartMin;
+      perDay[i].push({ s: sMin, e: Math.max(eMin, sMin + 20), ev: ev, sliceOffsetMin: sliceOffsetMin });
     });
   });
 
@@ -812,8 +1525,26 @@ function renderTimeGrid(rows, n) {
       blk.title = it.ev.name + (it.ev.note ? ' — ' + it.ev.note : '');
       blk.onclick = function(e) {
         e.stopPropagation();
+        if (Date.now() - dragEndedAt < 300) return;
         showPop(it.ev, e.clientX + 6, e.clientY + 6);
       };
+      if (canDragEvent(it.ev)) {
+        blk.classList.add('draggable');
+        blk.addEventListener('pointerdown', function(e) {
+          startBlockDrag(e, blk, it.ev, it.s, it.e, it.sliceOffsetMin, cols, sers, headEls);
+        });
+        // touch-action: pan-y lets a quick swipe on a block scroll vertically,
+        // so once a long-press activates a drag we must cancel touchmove
+        // (pointermove.preventDefault() cannot stop browser scrolling).
+        blk.addEventListener('touchmove', function(e) {
+          if (dragState && dragState.blk === blk && dragState.active && e.cancelable) {
+            e.preventDefault();
+          }
+        }, { passive: false });
+        blk.addEventListener('contextmenu', function(e) {
+          if (dragState && dragState.blk === blk) e.preventDefault();
+        });
+      }
       cols[i].appendChild(pressable(blk));
     });
   });
@@ -852,19 +1583,23 @@ function setLabel() {
     label.textContent = 'Tasks';
   } else if (state.view === 'month') {
     label.textContent = MN[state.m - 1] + ' ' + state.y;
-  } else if (state.view === 'week') {
-    var ds = gridDays(7);
-    var a = ds[0], b = ds[6];
-    label.textContent = MN[a.m - 1].slice(0, 3) + ' ' + a.d + ' – ' +
-      (a.m === b.m ? '' : MN[b.m - 1].slice(0, 3) + ' ') + b.d + ', ' + b.y;
-    var sub = document.createElement('span');
-    sub.className = 'wk-sub';
-    sub.textContent = 'Week ' + isoWeek(serial(a.y, a.m, a.d));
-    label.appendChild(sub);
   } else {
-    var s = serial(state.y, state.m, state.d);
-    label.textContent = WDS[(new Date(s * MS_DAY).getUTCDay() + 6) % 7] + ' ' +
-      MN[state.m - 1].slice(0, 3) + ' ' + state.d + ', ' + state.y;
+    var n = viewDays(state.view);
+    if (n > 1) {
+      var ds = gridDays(n);
+      label.textContent = rangeLabel(ds);
+      if (state.view === 'week') {
+        var a = ds[0];
+        var sub = document.createElement('span');
+        sub.className = 'wk-sub';
+        sub.textContent = 'Week ' + isoWeek(serial(a.y, a.m, a.d));
+        label.appendChild(sub);
+      }
+    } else {
+      var s = serial(state.y, state.m, state.d);
+      label.textContent = WDS[(new Date(s * MS_DAY).getUTCDay() + 6) % 7] + ' ' +
+        MN[state.m - 1].slice(0, 3) + ' ' + state.d + ', ' + state.y;
+    }
   }
 }
 
@@ -880,6 +1615,8 @@ var loadSeq = 0;
 var shownAt = '';
 
 function load() {
+  cancelDrag();
+  closeMoveModal(false);
   syncUrl();
   setLabel();
   if (loaderTimer) clearTimeout(loaderTimer);
@@ -904,15 +1641,16 @@ function load() {
       fn(rows);
     };
   };
-  ['month', 'week', 'day', 'tasks'].forEach(function(v) {
+  VIEWS.forEach(function(v) {
     document.getElementById('v-' + v).classList.toggle('on', state.view === v);
   });
   document.getElementById('month-view').style.display =
     state.view === 'month' ? 'flex' : 'none';
   document.getElementById('time-view').style.display =
-    (state.view === 'week' || state.view === 'day') ? 'flex' : 'none';
+    isTimeView(state.view) ? 'flex' : 'none';
   document.getElementById('tasks-view').style.display =
     state.view === 'tasks' ? 'flex' : 'none';
+  if (!isTimeView(state.view) && nowTimer) { clearInterval(nowTimer); nowTimer = null; }
   var from, to;
   if (state.view === 'tasks') {
     loadTasks(settle(renderTasks));
@@ -922,7 +1660,7 @@ function load() {
     to = serial(cs[41].y, cs[41].m, cs[41].d) * MS_DAY + 2 * MS_DAY;
     fetchWindow(from, to, settle(function(rows) { monthRows = rows; renderMonth(rows); }));
   } else {
-    var n = state.view === 'week' ? 7 : 1;
+    var n = viewDays(state.view);
     var ds = gridDays(n);
     from = serial(ds[0].y, ds[0].m, ds[0].d) * MS_DAY - MS_DAY;
     to = serial(ds[n - 1].y, ds[n - 1].m, ds[n - 1].d) * MS_DAY + 2 * MS_DAY;
@@ -932,16 +1670,8 @@ function load() {
 
 function step(dir) {
   if (state.view === 'tasks') return;
-  if (state.view === 'month') {
-    var m = state.m - 1 + dir;
-    state.y += Math.floor(m / 12);
-    state.m = ((m % 12) + 12) % 12 + 1;
-    state.d = 1;
-  } else {
-    var days = state.view === 'week' ? 7 : 1;
-    var c = unserial(serial(state.y, state.m, state.d) + dir * days);
-    state.y = c.y; state.m = c.m; state.d = c.d;
-  }
+  var c = stepDate(state.view, state.y, state.m, state.d, dir);
+  state.y = c.y; state.m = c.m; state.d = c.d;
   load();
 }
 
@@ -956,6 +1686,8 @@ document.getElementById('next').onclick = function() { step(1); };
 document.getElementById('today').onclick = goToday;
 document.getElementById('v-month').onclick = function() { state.view = 'month'; load(); };
 document.getElementById('v-week').onclick = function() { state.view = 'week'; load(); };
+document.getElementById('v-4day').onclick = function() { state.view = '4day'; load(); };
+document.getElementById('v-3day').onclick = function() { state.view = '3day'; load(); };
 document.getElementById('v-day').onclick = function() { state.view = 'day'; load(); };
 document.getElementById('v-tasks').onclick = function() { state.view = 'tasks'; load(); };
 
@@ -1171,17 +1903,20 @@ taskSave.onclick = function() {
 };
 document.getElementById('task-name').addEventListener('keydown', function(e) { if (e.key === 'Enter') taskSave.onclick(); });
 
-// Escape closes whatever is open: the popover, then a modal
+// Escape closes whatever is open: active drag, move scope, popover, settings, then the form
 document.addEventListener('keydown', function(e) {
   if (e.key !== 'Escape') return;
+  if (dragState) { cancelDrag(); return; }
+  if (moveBack && moveBack.classList.contains('open')) { closeMoveModal(true); return; }
   if (!pop.classList.contains('hidden')) { hidePop(); return; }
-  if (back.classList.contains('open')) closeModal(true);
-  else if (settingsBack.classList.contains('open')) closeSettings();
+  if (settingsBack.classList.contains('open')) closeSettings();
+  else if (back.classList.contains('open')) closeModal(true);
 });
 
 document.addEventListener('keydown', function(e) {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
-  if (back.classList.contains('open') || settingsBack.classList.contains('open')) return;
+  if (dragState || (moveBack && moveBack.classList.contains('open')) ||
+      back.classList.contains('open') || settingsBack.classList.contains('open')) return;
   if (e.target.tagName === 'INPUT' || e.target.tagName === 'SELECT' ||
       e.target.tagName === 'TEXTAREA') return;
   if (state.view === 'tasks') {
@@ -1196,6 +1931,8 @@ document.addEventListener('keydown', function(e) {
   }
   if (e.key === 'm') { state.view = 'month'; load(); }
   if (e.key === 'w') { state.view = 'week'; load(); }
+  if (e.key === '4') { state.view = '4day'; load(); }
+  if (e.key === '3') { state.view = '3day'; load(); }
   if (e.key === 'd') { state.view = 'day'; load(); }
   if (e.key === 'k') { state.view = 'tasks'; load(); }
   if (e.key === 't') goToday();
@@ -1245,6 +1982,7 @@ var KIND_HINT = {
 };
 
 var cat = 'timed';
+var lastEventCat = 'timed';
 
 function syncFields() {
   var k = kindSel.value;
@@ -1270,18 +2008,31 @@ function syncFields() {
   document.getElementById('kind-hint').textContent = KIND_HINT[k] || '';
   document.getElementById('lbl-start').textContent =
     (k === 'once') ? 'Date & time' : 'Starting from';
+  syncCallPrompt();
 }
 kindSel.onchange = syncFields;
 
 var seg = document.getElementById('cat-seg');
+var fAllday = document.getElementById('f-allday');
 function setCat(c) {
   cat = c;
-  document.getElementById('modal-title').textContent = (editCtx ? 'Edit ' : 'New ') + (c === 'todo' ? 'Task' : 'Event');
+  if (c === 'timed' || c === 'allday') lastEventCat = c;
+  var noun = c === 'todo' ? 'Task' : c === 'date' ? 'Birthday' : 'Event';
+  document.getElementById('modal-title').textContent = (editCtx ? 'Edit ' : 'New ') + noun;
+  var tab = (c === 'timed' || c === 'allday') ? 'event' : c;
   seg.querySelectorAll('.seg-btn').forEach(function(b) {
-    b.classList.toggle('on', b.dataset.cat === c);
+    var active = (b.dataset.tab || b.dataset.cat) === tab;
+    b.classList.toggle('on', active);
+    b.setAttribute('aria-selected', active ? 'true' : 'false');
   });
+  if (fAllday) fAllday.checked = (c === 'allday');
   syncFields();
+  if (typeof syncTimeUI === 'function') syncTimeUI();
+  if (typeof renderCallUI === 'function') renderCallUI();
   renderAlarms();
+}
+if (fAllday) {
+  fAllday.onchange = function() { setCat(fAllday.checked ? 'allday' : 'timed'); };
 }
 
 // ---- reminders in the form ------------------------------------------
@@ -1324,11 +2075,7 @@ function renderAlarms() {
   if (morning) morning.hidden = cat === 'timed';
 }
 // a wall clock in the calendar's zone, as a moment
-function fromWall(y, m, d, hh, mm) {
-  var want = Date.UTC(y, m - 1, d, hh, mm), guess = want;
-  for (var i = 0; i < 2; i++) { var p = parts(guess); guess += want - Date.UTC(p.y, p.m - 1, p.d, p.hh, p.mm); }
-  return guess;
-}
+function fromWall(y, m, d, hh, mm) { return fromWallIn(y, m, d, hh, mm, zfmt); }
 var alarmSel = document.getElementById('f-alarm-add');
 function alarmInputs(mode) {
   document.getElementById('f-alarm-custom').classList.toggle('hidden', mode !== 'custom');
@@ -1354,11 +2101,16 @@ document.getElementById('f-alarm-ok').onclick = function() {
   }
 };
 seg.querySelectorAll('.seg-btn').forEach(function(b) {
-  b.onclick = function() { setCat(b.dataset.cat); };
+  b.onclick = function() {
+    setCat(b.dataset.tab === 'event' ? lastEventCat : b.dataset.cat);
+  };
 });
 
 var zoneSel = document.getElementById('f-zone');
 var dispSel = document.getElementById('zone-sel');
+var configLoaded = false;
+var zonesLoaded = false;
+var zonesLoading = null;
 
 function fillZoneSelect(sel, zs, withDefault) {
   sel.innerHTML = '';
@@ -1384,32 +2136,46 @@ function fillZoneSelect(sel, zs, withDefault) {
 
 // an event's zone the list lacks (not loaded, or not known here) gets an
 // option of its own, so an edit keeps it rather than the calendar's
-function keptZoneOption(z) {
-  var o = zoneSel.querySelector('option[data-kept]');
+function keptZoneOption(z, sel) {
+  sel = sel || zoneSel;
+  var o = sel.querySelector('option[data-kept]');
   if (o) o.remove();
-  if (!z || [].some.call(zoneSel.options, function(x) { return x.value === z; })) return;
+  if (!z || [].some.call(sel.options, function(x) { return x.value === z; })) return;
   o = document.createElement('option');
   o.value = z; o.dataset.kept = '1'; o.textContent = z === 'none' ? 'UTC' : z;
-  zoneSel.appendChild(o);
+  sel.appendChild(o);
+}
+
+// keep the header select showing the configured zone before /zones.json
+// arrives (or if missing from the list) so the control is never blank
+function syncDispZone() {
+  var cur = CFG.zone || 'none';
+  keptZoneOption(cur, dispSel);
+  dispSel.value = cur;
+  syncZoneIndicator();
 }
 
 function loadZones() {
-  getJSON('/zones.json')
+  if (zonesLoading) return zonesLoading;
+  zonesLoading = getJSON('/zones.json')
     .then(function(zs) {
+      zonesLoading = null;
+      zonesLoaded = true;
       // an open form keeps its zone (one the list lacks included)
       var was = zoneSel.value;
       fillZoneSelect(zoneSel, zs, true);
       if (was) { keptZoneOption(was); zoneSel.value = was; }
       fillZoneSelect(dispSel, zs, false);
-      dispSel.value = CFG.zone || 'none';
+      syncDispZone();
       // a calendar still on UTC offers the browser's zone, once
-      if (!CFG.zone && browserZone && browserZone !== 'UTC' && zs.indexOf(browserZone) >= 0) {
+      if (configLoaded && !CFG.zone && browserZone && browserZone !== 'UTC' && zs.indexOf(browserZone) >= 0) {
         var asked = true;
         try { asked = localStorage.getItem('cal-zone-asked') === '1'; localStorage.setItem('cal-zone-asked', '1'); } catch (e) {}
-        if (!asked) toast('Times show in UTC. Use your zone, ' + browserZone + '?', function() { globeBtn.onclick(); }, 'Use it');
+        if (!asked) toast('Times show in UTC. Use your zone, ' + browserZone + '?', adoptBrowserZone, 'Use it');
       }
     })
-    .catch(function() {});
+    .catch(function() { zonesLoading = null; });
+  return zonesLoading;
 }
 
 // target: pick the axis date all views orient around
@@ -1555,8 +2321,19 @@ function loadGoogle() {
       document.getElementById('google-setup').open = !g.client_id;
       if (g.connected) loadGoogleCalendars(linked);
       else document.getElementById('google-list').innerHTML = '';
+      syncCallPrompt();
     })
-    .catch(function() { googleSettings = null; st.textContent = 'Could not read Google settings. Check your ship login and Calendar permits, then reopen Settings.'; });
+    .catch(function() { googleSettings = null; st.textContent = 'Could not read Google settings. Check your ship login and Calendar permits, then reopen Settings.'; syncCallPrompt(); });
+}
+
+var googleStatusPending = null;
+function loadGoogleStatus() {
+  if (googleStatusPending) return googleStatusPending;
+  googleStatusPending = getJSON('/google.json')
+    .then(function(g) { googleSettings = g; syncCallPrompt(); })
+    .catch(function() {})
+    .then(function() { googleStatusPending = null; });
+  return googleStatusPending;
 }
 
 // the conflict log (every backend writes it): what the other side won
@@ -1713,7 +2490,14 @@ document.getElementById('google-copy-redirect').onclick = function() {
     .then(function() { msg.textContent = 'Redirect URI copied. Paste it under Authorized redirect URIs in Google Cloud.'; })
     .catch(function() { msg.textContent = 'Clipboard unavailable. Select and copy the redirect URI shown above.'; });
 };
-function openGoogleSettings() { openSettings(); document.getElementById('google-sect').open = true; document.getElementById('google-sect').scrollIntoView(); }
+function openGoogleSettings() {
+  openSettings();
+  var sect = document.getElementById('google-sect');
+  sect.open = true;
+  var setup = document.getElementById('google-setup');
+  if (setup && !(googleSettings && googleSettings.client_id)) setup.open = true;
+  sect.scrollIntoView();
+}
 if (new URLSearchParams(location.search).get('google') === 'connected' || location.hash === '#google') { setTimeout(openGoogleSettings, 500); }
 window.addEventListener('hashchange', function() { if (location.hash === '#google') openGoogleSettings(); });
 
@@ -1776,7 +2560,10 @@ function closeSettings() {
   var inside = document.activeElement && settingsBack.contains(document.activeElement);
   if (inside) document.activeElement.blur();
   settingsBack.classList.remove('open'); loadCals(); refresh();
-  if (inside && settingsOpener && document.contains(settingsOpener)) settingsOpener.focus();
+  if (inside && settingsOpener && document.contains(settingsOpener)) {
+    if (settingsOpener.offsetParent !== null) settingsOpener.focus();
+    else if (back.classList.contains('open') && fCall) fCall.focus();
+  }
 }
 document.getElementById('settings-btn').onclick = openSettings;
 document.getElementById('settings-close').onclick = closeSettings;
@@ -2100,32 +2887,57 @@ clockBtn.onclick = function() {
   load();
 };
 
+// ---- header timezone selector -------------------------------------
 dispSel.onchange = function() {
   var z = dispSel.value;
   poke({ action: 'config', zone: z }, function(ok) {
-    if (!ok) { dispSel.value = CFG.zone || 'none'; return; }
+    if (!ok) { syncDispZone(); return; }
     CFG.zone = (z === 'none') ? '' : z;
     mkfmt();
+    syncDispZone();
     if (zoneSel.options.length) zoneSel.options[0].textContent = 'Calendar default (' + (CFG.zone || 'UTC') + ')';
     load();
   });
 };
 
-// globe: one click to adopt the browser's timezone as the calendar zone
+// header timezone indicator: clicking opens the timezone selector dropdown
 var globeBtn = document.getElementById('globe-btn');
 var browserZone = '';
 try { browserZone = Intl.DateTimeFormat().resolvedOptions().timeZone || ''; } catch (e) {}
-if (browserZone) {
-  globeBtn.title = 'Set calendar timezone to your browser timezone (' + browserZone + ')';
+
+function syncZoneIndicator() {
+  if (!globeBtn) return;
+  var cur = CFG.zone || 'UTC';
+  globeBtn.title = 'Calendar timezone: ' + cur + ' — click to change';
+  globeBtn.setAttribute('aria-label', 'Calendar timezone: ' + cur + '. Change timezone');
 }
-globeBtn.onclick = function() {
+
+function openZonePicker(sel) {
+  sel = sel || dispSel;
+  if (!sel) return false;
+  if (!zonesLoaded) loadZones();
+  if (typeof sel.focus === 'function') sel.focus();
+  if (typeof sel.showPicker === 'function') {
+    try { sel.showPicker(); return true; } catch (e) {}
+  }
+  if (typeof sel.click === 'function') sel.click();
+  return true;
+}
+
+function adoptBrowserZone() {
   if (!browserZone) return;
   var known = [].some.call(dispSel.options, function(o) { return o.value === browserZone; });
   if (!known) { alert('The ship does not know the zone ' + browserZone); return; }
   if (dispSel.value === browserZone) return;
   dispSel.value = browserZone;
   dispSel.onchange();
-};
+}
+
+syncZoneIndicator();
+globeBtn.onclick = function() { openZonePicker(dispSel); };
+dispSel.addEventListener('mousedown', function() { if (!zonesLoaded) loadZones(); });
+dispSel.addEventListener('focus', function() { if (!zonesLoaded) loadZones(); });
+// ---- end header timezone selector ---------------------------------
 
 function pad2(x) { return ('0' + x).slice(-2); }
 
@@ -2134,9 +2946,6 @@ var editCtx = null;
 // the kinds the form builds; an event of another kind (rrule from an
 // import or Google, cron from a raw poke) keeps its rule as it came
 var FORM_KINDS = ['once', 'daily', 'weekly', 'monthly', 'monthly-nth', 'yearly', 'every'];
-// the kinds whose start carries the time of day; the rest day-floor
-// it and take the time from their args
-function timedStart(k) { return k === 'once' || k === 'every' || k === 'rrule'; }
 function ymd(p) { return p.y + '-' + pad2(p.m) + '-' + pad2(p.d); }
 // input type=color takes #rrggbb only
 function hex6(c) { return /^#[0-9a-f]{6}$/i.test(c || '') ? c : '#4a6a8a'; }
@@ -2160,14 +2969,304 @@ var fCal = document.getElementById('f-cal');
 fColor.addEventListener('input', function() { colorTouched = true; });
 fCal.addEventListener('change', function() {
   if (!colorTouched && !(editCtx && editCtx.meta.color)) fColor.value = hex6(calColor(fCal.value));
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
 });
 
-// the video call select: Keep only while the event has a link, a call
-// asked for and not made yet shows as asked
+// ---- Google Calendar-style date/time & duration controls ------------
+var fDateEl = document.getElementById('f-date');
+var fTimeEl = document.getElementById('f-time');
+var fEndTimeEl = document.getElementById('f-end-time');
+var fDurEl = document.getElementById('f-dur');
+var fDurBtn = document.getElementById('f-dur-btn');
+var fDurRow = document.getElementById('f-dur-row');
+var fEndDateEl = document.getElementById('f-end-date');
+var fDaysNEl = document.getElementById('f-days-n');
+var fDaysBadge = document.getElementById('f-days-badge');
+var fZoneBtn = document.getElementById('f-zone-btn');
+var fZoneWrap = document.getElementById('f-zone-wrap');
+
+function syncEndFromDur() {
+  var dur = Math.max(0, Math.round(Number(fDurEl.value) || 0));
+  var res = endTimeFromStartDur(fTimeEl.value, dur);
+  fEndTimeEl.value = res.end;
+  fDurBtn.textContent = formatDurBadge(dur) + (res.extraDays ? ' (+' + res.extraDays + 'd)' : '');
+}
+function syncEndDateFromSpan() {
+  var span = Math.max(1, Math.round(Number(fDaysNEl.value) || 1));
+  var end = endDateFromStartSpan(fDateEl.value, span);
+  if (end) fEndDateEl.value = end;
+  fDaysBadge.textContent = span > 1 ? span + ' days' : '';
+}
+function syncTimeUI() {
+  syncEndFromDur();
+  syncEndDateFromSpan();
+}
+fTimeEl.addEventListener('input', syncEndFromDur);
+fTimeEl.addEventListener('change', syncEndFromDur);
+fDurEl.addEventListener('input', syncEndFromDur);
+fDurEl.addEventListener('change', syncEndFromDur);
+fEndTimeEl.addEventListener('change', function() {
+  var d = durFromStartEnd(fTimeEl.value, fEndTimeEl.value);
+  if (d === null) return;
+  fDurEl.value = d;
+  syncEndFromDur();
+});
+fEndTimeEl.addEventListener('input', function() {
+  var d = durFromStartEnd(fTimeEl.value, fEndTimeEl.value);
+  if (d === null) return;
+  fDurEl.value = d;
+  var res = endTimeFromStartDur(fTimeEl.value, d);
+  fDurBtn.textContent = formatDurBadge(d) + (res.extraDays ? ' (+' + res.extraDays + 'd)' : '');
+});
+fDurBtn.onclick = function() {
+  var open = fDurRow.classList.toggle('hidden') === false;
+  fDurBtn.classList.toggle('active', open);
+  if (open) fDurEl.focus();
+};
+fDateEl.addEventListener('input', syncEndDateFromSpan);
+fDateEl.addEventListener('change', syncEndDateFromSpan);
+fDaysNEl.addEventListener('input', syncEndDateFromSpan);
+fDaysNEl.addEventListener('change', syncEndDateFromSpan);
+function onEndDateChanged() {
+  var span = spanFromStartEndDates(fDateEl.value, fEndDateEl.value);
+  if (span === null) return;
+  if (span < 1) {
+    fDaysNEl.value = 1;
+    fEndDateEl.value = fDateEl.value;
+    fDaysBadge.textContent = '';
+  } else {
+    fDaysNEl.value = span;
+    fDaysBadge.textContent = span > 1 ? span + ' days' : '';
+  }
+}
+fEndDateEl.addEventListener('input', onEndDateChanged);
+fEndDateEl.addEventListener('change', onEndDateChanged);
+fZoneBtn.onclick = function() {
+  var open = fZoneWrap.classList.toggle('hidden') === false;
+  syncTimeLabel();
+  if (open) zoneSel.focus();
+};
+
+// ---- 1-click video conferencing (Trunk/Groundwire call & Google Meet) ----
+var fCall = document.getElementById('f-call');
+var fCallPrompt = document.getElementById('f-call-prompt');
+var fCallPromptText = document.getElementById('f-call-prompt-text');
+var fCallConnect = document.getElementById('f-call-connect');
+var callLink = '';
+var callTalonRoom = '';
+var callHintText = '';
+var callHintWarn = false;
+var meetPromptShown = false;
+var copyTimer = null;
+
+function syncCallPrompt() {
+  if (!fCall || !fCallPrompt) return;
+  var effCall = fCall.value || (meetPromptShown ? 'meet' : '');
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var p = googleMeetPrompt(cat, effCall, fCal.value, CALS, gStatus);
+  if (!p) {
+    fCallPrompt.classList.add('hidden');
+    fCallPromptText.textContent = '';
+    fCallConnect.textContent = '';
+    fCallConnect.classList.add('hidden');
+    return;
+  }
+  fCallPromptText.textContent = p.text;
+  if (p.action) {
+    fCallConnect.textContent = p.action;
+    fCallConnect.classList.remove('hidden');
+  } else {
+    fCallConnect.textContent = '';
+    fCallConnect.classList.add('hidden');
+  }
+  fCallPrompt.classList.remove('hidden');
+}
+if (fCallConnect) {
+  fCallConnect.addEventListener('click', function(e) {
+    e.preventDefault();
+    openGoogleSettings();
+  });
+}
+
 function setCallSelect(m) {
-  var sel = document.getElementById('f-call');
-  sel.querySelector('option[value="keep"]').hidden = !m.conference;
-  sel.value = m.conference ? 'keep' : (m.call || '');
+  m = m || {};
+  callLink = m.conference || '';
+  callTalonRoom = m.talon_room || '';
+  callHintText = '';
+  callHintWarn = false;
+  meetPromptShown = false;
+  fCall.querySelector('option[value="keep"]').hidden = !callLink;
+  fCall.value = callLink ? 'keep' : (m.call || '');
+  renderCallUI();
+  syncCallPrompt();
+}
+function renderCallUI() {
+  var val = fCall.value;
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var disconnected = !!(gStatus && !gStatus.connected);
+  var curCal = CALS[fCal.value];
+  var isGoogle = !!(curCal && curCal.kind === 'google' && !curCal.readonly);
+  var hasGoogle = !!firstWritableGoogleCal(CALS);
+  var noneBox = document.getElementById('f-call-none');
+  var card = document.getElementById('f-call-card');
+  var provEl = document.getElementById('f-call-provider');
+  var linkEl = document.getElementById('f-call-link');
+  var subEl = document.getElementById('f-call-sub');
+  var copyBtn = document.getElementById('f-call-copy');
+  var hintEl = document.getElementById('f-call-hint');
+  var meetBtn = document.getElementById('f-call-meet');
+  var restoreBtn = document.getElementById('f-call-restore');
+
+  if (!val) {
+    noneBox.classList.remove('hidden');
+    card.classList.add('hidden');
+    card.classList.remove('warn');
+    meetBtn.classList.toggle('muted', disconnected || (!isGoogle && !(!editCtx && hasGoogle)));
+    restoreBtn.classList.toggle('hidden', !callLink);
+    hintEl.textContent = callHintText;
+    hintEl.classList.toggle('warn', callHintWarn);
+    return;
+  }
+  noneBox.classList.add('hidden');
+  card.classList.remove('hidden');
+  if (val === 'keep' && callLink) {
+    var p = conferenceProvider(callLink, callTalonRoom);
+    card.classList.remove('warn');
+    provEl.textContent = p.label;
+    linkEl.href = callLink;
+    linkEl.textContent = callLink;
+    linkEl.title = callLink;
+    linkEl.classList.remove('hidden');
+    subEl.textContent = '';
+    copyBtn.classList.remove('hidden');
+  } else if (val === 'talon') {
+    card.classList.remove('warn');
+    provEl.textContent = 'Trunk / Groundwire call';
+    linkEl.classList.add('hidden');
+    subEl.textContent = 'Shareable browser link will be created when you save';
+    copyBtn.classList.add('hidden');
+  } else if (val === 'meet') {
+    provEl.textContent = 'Google Meet';
+    linkEl.classList.add('hidden');
+    copyBtn.classList.add('hidden');
+    if (isGoogle && !disconnected) {
+      card.classList.remove('warn');
+      subEl.textContent = callHintText || 'Google Meet link will be created on sync';
+    } else {
+      card.classList.add('warn');
+      subEl.textContent = disconnected
+        ? 'Connect your Google account in Settings to create a Google Meet link'
+        : 'Select a Google-linked calendar below to create a Google Meet link';
+    }
+  } else {
+    noneBox.classList.remove('hidden');
+    card.classList.add('hidden');
+  }
+}
+document.getElementById('f-call-talon').onclick = function() {
+  meetPromptShown = false;
+  fCall.value = 'talon';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-meet').onclick = function() {
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  var disconnected = !!(gStatus && !gStatus.connected);
+  var curCal = CALS[fCal.value];
+  if (!disconnected && curCal && curCal.kind === 'google' && !curCal.readonly) {
+    meetPromptShown = false;
+    fCall.value = 'meet';
+    callHintText = ''; callHintWarn = false;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  var gcal = firstWritableGoogleCal(CALS);
+  if (!disconnected && !editCtx && gcal) {
+    meetPromptShown = false;
+    fCal.value = gcal;
+    if (!colorTouched) fColor.value = hex6(calColor(gcal));
+    fCall.value = 'meet';
+    callHintText = 'Using ' + (CALS[gcal].name || gcal) + ' · Meet link created on sync';
+    callHintWarn = false;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  if (!disconnected && editCtx && gcal) {
+    meetPromptShown = false;
+    callHintText = 'Switch this event to a Google-linked calendar below to use Google Meet.';
+    callHintWarn = true;
+    renderCallUI();
+    syncCallPrompt();
+    return;
+  }
+  if (typeof loadGoogleStatus === 'function' && !gStatus) loadGoogleStatus();
+  if (fCallPrompt) {
+    meetPromptShown = true;
+    callHintText = ''; callHintWarn = false;
+  } else {
+    callHintText = 'Link a Google calendar in Settings to create Google Meet links.';
+    callHintWarn = true;
+  }
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-remove').onclick = function() {
+  meetPromptShown = false;
+  fCall.value = '';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-restore').onclick = function() {
+  if (!callLink) return;
+  meetPromptShown = false;
+  fCall.value = 'keep';
+  callHintText = ''; callHintWarn = false;
+  renderCallUI();
+  syncCallPrompt();
+};
+document.getElementById('f-call-copy').onclick = function() {
+  if (!callLink) return;
+  var btn = this;
+  var mark = function() {
+    btn.classList.add('copied');
+    btn.title = 'Copied!';
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(function() { btn.classList.remove('copied'); btn.title = 'Copy meeting link'; }, 1500);
+  };
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(callLink).then(mark, function() { toast('Clipboard unavailable'); });
+  } else {
+    toast('Clipboard unavailable');
+  }
+};
+fCall.addEventListener('change', function() {
+  meetPromptShown = false;
+  var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+  if (fCall.value === 'meet' && typeof loadGoogleStatus === 'function' && !gStatus) loadGoogleStatus();
+  renderCallUI();
+  syncCallPrompt();
+});
+
+function renderGuestPills(m) {
+  var box = document.getElementById('f-guests-pills');
+  box.innerHTML = '';
+  var others = objs(m && m.guests).concat(objs(m && m.ships)).filter(function(g) { return !g.self && (g.name || g.email || g.ship); });
+  others.forEach(function(g) {
+    var pill = document.createElement('span');
+    pill.className = 'guest-pill';
+    pill.textContent = g.name || g.email || g.ship;
+    var st = document.createElement('span');
+    st.className = 'gp-st';
+    st.textContent = '· ' + (GUEST_ST[g.status] || 'no answer');
+    pill.appendChild(st);
+    box.appendChild(pill);
+  });
 }
 
 // the priority select: None, High, Medium, Low, plus the task's own number
@@ -2220,6 +3319,10 @@ trapTab(document.getElementById('modal'));
 function syncTimeLabel() {
   var z = zoneSel.value, mine = CFG.zone || 'UTC', shown = z === 'none' ? 'UTC' : z || mine;
   document.getElementById('lbl-time').textContent = shown === mine ? 'At time' : 'At time (' + shown + ')';
+  if (fZoneBtn) {
+    fZoneBtn.textContent = z ? (z === 'none' ? 'UTC' : z) : 'Time zone';
+    fZoneBtn.classList.toggle('active', !!z || (fZoneWrap && !fZoneWrap.classList.contains('hidden')));
+  }
 }
 zoneSel.addEventListener('change', syncTimeLabel);
 // Enter in a field saves, Ctrl or Cmd+Enter in the note. Not in a select,
@@ -2237,6 +3340,7 @@ function openModal(opts) {
   if (Date.now() - modalClosedAt < 400) return;
   opts = opts || {};
   editCtx = null;
+  lastEventCat = 'timed';
   fAlarms = [];
   setPriSelect(0);
   keptKindOption('');
@@ -2247,12 +3351,16 @@ function openModal(opts) {
   document.getElementById('f-note').value = '';
   document.getElementById('f-loc').value = '';
   document.getElementById('f-guests').value = '';
+  renderGuestPills(null);
+  fCal.value = pickCal(CALS, 'default');
   setCallSelect({});
   document.getElementById('f-tags').value = '';
   document.getElementById('f-count').value = 0;
   document.getElementById('f-until').value = '';
   document.getElementById('f-days-n').value = 1;
   document.getElementById('f-dur').value = 60;
+  fDurRow.classList.add('hidden');
+  fDurBtn.classList.remove('active');
   document.getElementById('f-bmonth').value = p.m;
   document.getElementById('f-bday').value = p.d;
   document.getElementById('f-time').value = opts.time || '09:00';
@@ -2267,7 +3375,7 @@ function openModal(opts) {
   dowSel.value = w;
   keptZoneOption('');
   zoneSel.value = '';
-  if (!calReadonly('default')) fCal.value = 'default';
+  fZoneWrap.classList.add('hidden');
   fColor.value = hex6(calColor(fCal.value));
   colorTouched = false;
   document.getElementById('f-due').value = '';
@@ -2275,12 +3383,6 @@ function openModal(opts) {
   document.getElementById('f-status').textContent = '';
   setCat(opts.cat || 'timed');
   showModal();
-}
-
-function msToUTC(ms) {
-  var d = new Date(ms);
-  return { y: d.getUTCFullYear(), m: d.getUTCMonth() + 1, d: d.getUTCDate(),
-           hh: d.getUTCHours(), mm: d.getUTCMinutes() };
 }
 
 function openEdit(d, target) {
@@ -2300,11 +3402,15 @@ function openEdit(d, target) {
   document.getElementById('f-note').value = dm.note || '';
   document.getElementById('f-loc').value = dm.location || '';
   document.getElementById('f-guests').value = guestText(objs(dm.guests).concat(objs(dm.ships)));
+  renderGuestPills(dm);
+  if (d.cal) fCal.value = d.cal;
   setCallSelect(dm);
   document.getElementById('f-tags').value = (dm.tags || []).join(', ');
-  if (d.cal) fCal.value = d.cal;
   fColor.value = hex6(safeColor(dm.color) || calColor(d.cal));
   colorTouched = false;
+  fDurRow.classList.add('hidden');
+  fDurBtn.classList.remove('active');
+  fZoneWrap.classList.add('hidden');
   document.getElementById('f-due').value = '';
   document.getElementById('f-done').checked = false;
   // what another form left: a priority, a birthday's day. A task and a
@@ -2380,7 +3486,9 @@ function openEdit(d, target) {
   showModal();
 }
 
-document.getElementById('add-btn').onclick = function() { openModal(); };
+document.getElementById('add-btn').onclick = function() {
+  openModal(state.view === 'tasks' ? { cat: 'todo' } : {});
+};
 // a repeat ends after a count or by a date, not both: setting one clears
 // the other
 document.getElementById('f-until').addEventListener('input', function(e) { if (e.target.value) document.getElementById('f-count').value = 0; });
@@ -2505,10 +3613,23 @@ fSave.onclick = function() {
   // a call asked for: the calendar's sync makes it (Google makes a Meet on
   // the push, trunk a Talon call's link). Keep leaves the link the event
   // has; any other choice drops it, and a Talon room with it
-  var call = document.getElementById('f-call').value;
+  var call = fCall.value;
   if (cat === 'timed' && call !== 'keep') {
-    if (call === 'meet' && !(CALS[fCal.value] && CALS[fCal.value].kind === 'google')) {
-      st.textContent = 'Google Meet needs a calendar linked to Google'; return;
+    var gStatus = typeof googleSettings !== 'undefined' ? googleSettings : null;
+    if (call === 'meet' && (!(CALS[fCal.value] && CALS[fCal.value].kind === 'google') || (gStatus && !gStatus.connected))) {
+      syncCallPrompt();
+      var mp = googleMeetPrompt(cat, call, fCal.value, CALS, gStatus);
+      if (mp && mp.action) {
+        st.textContent = mp.text + ' ';
+        var link = document.createElement('a');
+        link.href = '#google';
+        link.textContent = mp.action;
+        link.onclick = function(e) { e.preventDefault(); openGoogleSettings(); };
+        st.appendChild(link);
+      } else {
+        st.textContent = 'Google Meet needs a calendar linked to Google';
+      }
+      return;
     }
     if (call) meta.call = call; else delete meta.call;
     delete meta.conference; delete meta.talon_room;
@@ -2668,6 +3789,7 @@ document.querySelectorAll('input[name="scope"]').forEach(function(r) {
     if (cat === 'timed' && timedStart(kindSel.value)) {
       document.getElementById('f-time').value = all ? editCtx.startTime : pad2(editCtx.occ.hh) + ':' + pad2(editCtx.occ.mm);
     }
+    syncTimeUI();
   };
 });
 
@@ -2675,7 +3797,9 @@ document.querySelectorAll('input[name="scope"]').forEach(function(r) {
 // and peers, new invitations, a new day. Not while something is open
 // that a redraw would disturb
 function wake() {
-  if (!state.y || document.hidden || !pop.classList.contains('hidden') ||
+  if (!state.y || document.hidden || dragState || pendingMoves > 0 ||
+      (moveBack && moveBack.classList.contains('open')) ||
+      !pop.classList.contains('hidden') ||
       back.classList.contains('open') || settingsBack.classList.contains('open')) return;
   refresh(); loadInvites();
 }
@@ -2686,10 +3810,11 @@ setInterval(wake, 5 * 60000);
 
 function boot() {
   mkfmt();
+  syncDispZone();
   var q = new URLSearchParams(location.search);
   var v = q.get('view');
   var dt = (q.get('date') || '').split('-');
-  if (v === 'month' || v === 'week' || v === 'day' || v === 'tasks') state.view = v;
+  if (VIEWS.indexOf(v) >= 0) state.view = v;
   loadTags();
   loadInvites();
   if (dt.length === 3 && +dt[0] > 1970 && +dt[1] >= 1 && +dt[1] <= 12 && +dt[2] >= 1 && +dt[2] <= 31) {
@@ -2702,6 +3827,7 @@ function boot() {
 
 getJSON('/config.json')
   .then(function(cfg) {
+    configLoaded = true;
     CFG.zone = cfg.zone || '';
     CFG.ball = cfg.ball || '';
     CFG.ship = cfg.ship || '';
@@ -2709,6 +3835,7 @@ getJSON('/config.json')
     document.title = CFG.title;
     loadZones();
     loadCals();
+    loadGoogleStatus();
     boot();
   })
   .catch(boot);
