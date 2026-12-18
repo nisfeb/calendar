@@ -1421,4 +1421,24 @@
       rows   (~(put by rows) id.i.now [etag.e.i.now refs])
     ==
   [[thru stops o] [thru zone.c rows]]
+::  +synced-cal-id: deterministic @ta knot id for a linked Google,
+::  followed CalDAV, or accepted shared calendar. Uses %uv (lowercase
+::  base32) so /shares/<id>.json and /shares/<id>/ always pass stap in
+::  the shell's usergroup derivation (+peers-parse-road).
+++  synced-cal-id
+  |=  [pre=@t key=*]
+  ^-  @ta
+  (crip "{(trip pre)}-{(trip (scot %uv (mug key)))}")
+::  +legacy-cal-id: pre-v48 %uw id, kept only to refuse linking or
+::  following the same remote twice on an upgraded ship.
+++  legacy-cal-id
+  |=  [pre=@t key=*]
+  ^-  @ta
+  (crip "{(trip pre)}-{(trip (scot %uw (mug key)))}")
+::  +cal-id-taken: whether a calendar with this remote's new (%uv) or
+::  legacy (%uw) id already exists in the store.
+++  cal-id-taken
+  |=  [c=calendar:cal pre=@t key=*]
+  ^-  ?
+  |((~(has by cals.c) (synced-cal-id pre key)) (~(has by cals.c) (legacy-cal-id pre key)))
 --
