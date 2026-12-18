@@ -990,10 +990,38 @@ test('calendar.css disables text selection in month and time grid views and duri
   assert.match(dragDecls, /\buser-select\s*:\s*none\s*!important\b/);
   assert.match(dragDecls, /-webkit-user-select\s*:\s*none\s*!important\b/);
 
-  // Non-grid views and detail surfaces must stay selectable
+  // Non-grid views and detail surfaces must stay selectable and live outside the grid containers
   for (const sel of ['#pop', '#modal', '#settings-modal', '#tasks-view']) {
     const decls = ruleFor(sel);
     assert.doesNotMatch(decls, /\buser-select\s*:\s*none\b/, `${sel} should remain selectable`);
+  }
+
+  const htmlSource = fs.readFileSync(
+    path.join(__dirname, '../../code/nex/calendar/calendar.html'),
+    'utf8',
+  );
+  // Extract the raw inner HTML of #month-view and #time-view (tracking nested divs)
+  const extractElementHtml = (html, id) => {
+    const start = html.indexOf(`id="${id}"`);
+    assert.ok(start >= 0, `expected #${id} in calendar.html`);
+    const open = html.lastIndexOf('<div', start);
+    let depth = 0;
+    const tagRe = /<\/?div\b[^>]*>/g;
+    tagRe.lastIndex = open;
+    let m;
+    while ((m = tagRe.exec(html))) {
+      depth += m[0].startsWith('</') ? -1 : 1;
+      if (depth === 0) return html.slice(open, tagRe.lastIndex);
+    }
+    throw new Error(`unclosed #${id}`);
+  };
+  const gridHtml = extractElementHtml(htmlSource, 'month-view') + extractElementHtml(htmlSource, 'time-view');
+  for (const id of ['pop', 'modal', 'settings-modal', 'tasks-view']) {
+    assert.equal(
+      gridHtml.includes(`id="${id}"`),
+      false,
+      `#${id} must not be nested inside #month-view or #time-view (where user-select: none applies)`,
+    );
   }
 });
 

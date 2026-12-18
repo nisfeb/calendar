@@ -51,6 +51,8 @@ Changed on both sides between two syncs, or a push Google refused: Google's copy
 
 Calendar sharing and ACLs, moving an event between two linked Google calendars as a move (it goes as a delete and an insert, so guests get a cancellation and a new invitation), Google Tasks (a task in a Google-linked calendar stays on the ship; Google Calendar has no VTODO), colors beyond the calendar's own, removing a Meet link from an event, and guests on an invitation another ship sent you (a copy never sends its guests to Google).
 
+Note: Google calendars linked prior to version 48 received base64 (`%uw`) internal IDs that can contain uppercase letters rejected by shell usergroup path parsing if shared onward with another Urbit ship. Version 48 assigns lowercase base32 (`%uv`) knot IDs to newly linked calendars; if you need to share a pre-v48 linked Google calendar with another ship, unlink and re-link it once on v48+.
+
 ## The gate
 
 ```

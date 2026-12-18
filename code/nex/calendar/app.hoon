@@ -3039,8 +3039,8 @@
     ?:  =('' gid)  (send-text eyre-id 400 'calendar: need google_id')
     ;<  now=@da  bind:m  get-time:io
     ;<  c=calendar:cal  bind:m  (read-cal '../')
-    =/  id=@ta  (crip "g-{(trip (scot %uv (mug gid)))}")
-    ?:  |((~(has by cals.c) id) (~(has by cals.c) (crip "g-{(trip (scot %uw (mug gid)))}")))
+    =/  id=@ta  (synced-cal-id:core 'g' gid)
+    ?:  (cal-id-taken:core c 'g' gid)
       (send-text eyre-id 409 'calendar: already linked')
     =/  nm=@t  (gs jon 'name')
     =/  color=@t  (gs jon 'color')
@@ -3818,8 +3818,8 @@
     ?:  =('' url)  (send-text eyre-id 400 'calendar: need url')
     ;<  now=@da  bind:m  get-time:io
     ;<  c=calendar:cal  bind:m  (read-cal '../')
-    =/  id=@ta  (crip "c-{(trip (scot %uv (mug url)))}")
-    ?:  |((~(has by cals.c) id) (~(has by cals.c) (crip "c-{(trip (scot %uw (mug url)))}")))
+    =/  id=@ta  (synced-cal-id:core 'c' url)
+    ?:  (cal-id-taken:core c 'c' url)
       (send-text eyre-id 409 'calendar: already followed')
     =/  nm=@t  (gs jon 'name')
     =/  color=@t  (gs jon 'color')
@@ -5140,11 +5140,11 @@
     ;<  now=@da  bind:m  get-time:io
     ;<  c=calendar:cal  bind:m  (read-cal '../')
     =/  id=@ta
-      =/  first=@ta  (crip "s-{(trip (scot %uv (mug key)))}")
+      =/  first=@ta  (synced-cal-id:core 's' key)
       ::  a copy from an earlier share of the same calendar (revoked, now
       ::  local) keeps its id; the new one gets its own
       ?.  (~(has by cals.c) first)  first
-      (crip "s-{(trip (scot %uv (mug [key now])))}")
+      (synced-cal-id:core 's' [key now])
     =/  mode=@t  (gs u.offer 'mode')
     =/  k=cal:cal  (born now)
     =/  nm=@t  (gs u.offer 'name')

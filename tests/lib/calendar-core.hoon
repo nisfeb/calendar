@@ -1036,4 +1036,52 @@
     (expect !>((~(has by cals.c-old) %default)))
     (expect-eq !>('Old') !>(title.c-old))
   ==
+::
+++  test-synced-cal-id
+  ::  %uv calendar ids are always valid @ta knots (with or without '.'
+  ::  separators) and round-trip through stap in share road paths; legacy
+  ::  %uw ids are still recognized as taken to prevent duplicate linking.
+  =/  gid=@t  'primary@fake'
+  =/  url=@t  'https://example.test/cal/work/'
+  =/  g-id=@ta  (synced-cal-id:core 'g' gid)
+  =/  c-id=@ta  (synced-cal-id:core 'c' url)
+  =/  s-id=@ta  (synced-cal-id:core 's' '~dep/default')
+  =/  short-id=@ta  (crip "g-{(trip (scot %uv 42))}")
+  =/  g-old=@ta  (legacy-cal-id:core 'g' gid)
+  =/  c-old=@ta  (legacy-cal-id:core 'c' url)
+  =/  c0=calendar:cal  fresh-calendar:cal
+  =/  c-old-g=calendar:cal  c0(cals (~(put by cals.c0) g-old *cal:cal))
+  =/  c-new-g=calendar:cal  c0(cals (~(put by cals.c0) g-id *cal:cal))
+  =/  c-old-c=calendar:cal  c0(cals (~(put by cals.c0) c-old *cal:cal))
+  =/  share-file=@t  (crip "/shares/{(trip g-id)}.json")
+  =/  share-dir=@t   (crip "/shares/{(trip g-id)}")
+  =/  short-file=@t  (crip "/shares/{(trip short-id)}.json")
+  =/  grps=json  (cal-groups:core (obj ~[[g-id (obj ~[['~wep' s+'edit']])]]))
+  =/  gname=@t  (group-name:core g-id 'edit')
+  =/  peeks=(list @t)
+    ?.  ?=([%o *] grps)  ~
+    =/  g=(unit json)  (~(get by p.grps) gname)
+    ?.  ?=([~ %o *] g)  ~
+    =/  pk=(unit json)  (~(get by p.u.g) 'peek')
+    ?.  ?=([~ %a *] pk)  ~
+    (murn p.u.pk |=(j=json ?.(?=([%s *] j) ~ `p.j)))
+  ;:  weld
+    (expect !>(((sane %ta) g-id)))
+    (expect !>(((sane %ta) c-id)))
+    (expect !>(((sane %ta) s-id)))
+    (expect !>(((sane %ta) short-id)))
+    ::  both dot-grouped (31-bit mug) and ungrouped (small @uv) forms parse with stap
+    (expect !>(?=(^ (rush share-file stap))))
+    (expect !>(?=(^ (rush share-dir stap))))
+    (expect !>(?=(^ (rush short-file stap))))
+    ::  every peek road emitted by cal-groups parses with stap (trailing / trimmed like shell)
+    (expect-eq !>(2) !>((lent peeks)))
+    (expect !>((levy peeks |=(t=@t =/(tp (trip t) ?=(^ (rush (crip ?:(=('/' (rear tp)) (snip tp) tp)) stap)))))))
+    ::  cal-id-taken detects both new %uv and legacy %uw ids
+    (expect !>(!(cal-id-taken:core c0 'g' gid)))
+    (expect !>((cal-id-taken:core c-old-g 'g' gid)))
+    (expect !>((cal-id-taken:core c-new-g 'g' gid)))
+    (expect !>((cal-id-taken:core c-old-c 'c' url)))
+    (expect !>(!(cal-id-taken:core c-old-g 'c' url)))
+  ==
 --
