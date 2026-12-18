@@ -1136,6 +1136,13 @@ function openMoveModal(ev, origL, target, d, whenLong, onPick, onCancel) {
   bOnly.focus();
 }
 
+function clearSelection() {
+  if (window.getSelection) {
+    var sel = window.getSelection();
+    if (sel && sel.removeAllRanges) sel.removeAllRanges();
+  }
+}
+
 function cancelDrag() {
   if (!dragState) return;
   var st = dragState;
@@ -1146,6 +1153,9 @@ function cancelDrag() {
   window.removeEventListener('pointerup', st.onUp);
   window.removeEventListener('pointercancel', st.onCancel);
   window.removeEventListener('blur', st.onCancel);
+  if (document.removeEventListener && st.onSelectStart) {
+    document.removeEventListener('selectstart', st.onSelectStart);
+  }
   if (tgScroll && st.onScroll) tgScroll.removeEventListener('scroll', st.onScroll);
   if (st.active) {
     dragEndedAt = Date.now();
@@ -1249,6 +1259,7 @@ function commitBlockMove(ev, origL, origR, target, eventPromise) {
 
 function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, cols, sers, headEls) {
   if (e.button !== 0 || !canDragEvent(ev) || dragState) return;
+  clearSelection();
   var blkRect = blk.getBoundingClientRect();
   var blkHeight = Math.max(18, sliceEndMin - sliceStartMin);
   var grabY = Math.max(0, Math.min(blkHeight, e.clientY - blkRect.top));
@@ -1321,10 +1332,7 @@ function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, 
     st.eventPromise.catch(function() {});
     document.body.classList.add('is-dragging');
     blk.classList.add('dragging-src');
-    if (window.getSelection) {
-      var sel = window.getSelection();
-      if (sel && sel.removeAllRanges) sel.removeAllRanges();
-    }
+    clearSelection();
 
     var ghost = document.createElement('div');
     ghost.className = 'blk-ghost';
@@ -1389,12 +1397,16 @@ function startBlockDrag(e, blk, ev, sliceStartMin, sliceEndMin, sliceOffsetMin, 
 
   st.onCancel = function() { cancelDrag(); };
   st.onScroll = function() { updatePreview(); };
+  st.onSelectStart = function(se) {
+    if (se && se.preventDefault) se.preventDefault();
+  };
 
   dragState = st;
   window.addEventListener('pointermove', st.onMove);
   window.addEventListener('pointerup', st.onUp);
   window.addEventListener('pointercancel', st.onCancel);
   window.addEventListener('blur', st.onCancel);
+  if (document.addEventListener) document.addEventListener('selectstart', st.onSelectStart);
   if (tgScroll && tgScroll.addEventListener) tgScroll.addEventListener('scroll', st.onScroll);
 
   if (e.pointerType === 'touch') {
@@ -1543,6 +1555,9 @@ function renderTimeGrid(rows, n) {
         }, { passive: false });
         blk.addEventListener('contextmenu', function(e) {
           if (dragState && dragState.blk === blk) e.preventDefault();
+        });
+        blk.addEventListener('dragstart', function(e) {
+          e.preventDefault();
         });
       }
       cols[i].appendChild(pressable(blk));
