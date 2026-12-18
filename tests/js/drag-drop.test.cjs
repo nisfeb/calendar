@@ -982,12 +982,12 @@ test('calendar.css disables text selection in month and time grid views and duri
 
   for (const sel of ['#month-view', '#time-view', '.blk.draggable']) {
     const decls = ruleFor(sel);
-    assert.match(decls, /\buser-select\s*:\s*none\b/, `${sel} should set user-select: none`);
+    assert.match(decls, /(?<![-\w])user-select\s*:\s*none\b/, `${sel} should set user-select: none`);
     assert.match(decls, /-webkit-user-select\s*:\s*none\b/, `${sel} should set -webkit-user-select: none`);
   }
 
   const dragDecls = ruleFor('body.is-dragging, body.is-dragging *');
-  assert.match(dragDecls, /\buser-select\s*:\s*none\s*!important\b/);
+  assert.match(dragDecls, /(?<![-\w])user-select\s*:\s*none\s*!important\b/);
   assert.match(dragDecls, /-webkit-user-select\s*:\s*none\s*!important\b/);
 
   // Non-grid views and detail surfaces must stay selectable and live outside the grid containers
@@ -1017,6 +1017,7 @@ test('calendar.css disables text selection in month and time grid views and duri
   };
   const gridHtml = extractElementHtml(htmlSource, 'month-view') + extractElementHtml(htmlSource, 'time-view');
   for (const id of ['pop', 'modal', 'settings-modal', 'tasks-view']) {
+    assert.ok(htmlSource.includes(`id="${id}"`), `expected #${id} in calendar.html`);
     assert.equal(
       gridHtml.includes(`id="${id}"`),
       false,
