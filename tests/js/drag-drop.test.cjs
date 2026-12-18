@@ -10,6 +10,10 @@ const source = fs.readFileSync(
   path.join(__dirname, '../../code/nex/calendar/calendar.js'),
   'utf8'
 );
+const cssSource = fs.readFileSync(
+  path.join(__dirname, '../../code/nex/calendar/calendar.css'),
+  'utf8'
+);
 
 const plain = x => JSON.parse(JSON.stringify(x));
 const settled = () => new Promise(resolve => setImmediate(resolve));
@@ -419,7 +423,7 @@ function makeEl(tag, id = '') {
   return el;
 }
 
-function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
+function gridHarness({ zone = '', eventResponses = {}, pokeOk = true, selection = 'default' } = {}) {
   const byId = new Map();
   const getEl = id => {
     if (!byId.has(id)) byId.set(id, makeEl('div', id));
@@ -431,6 +435,7 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
 
   const bodyEl = makeEl('body');
   const winListeners = new Map();
+  const docListeners = new Map();
   const pokes = [];
   const toasts = [];
   const pops = [];
@@ -439,6 +444,10 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
   let afterChangeCount = 0;
   let nextTimerId = 1;
   const timers = new Map();
+  let selectionCleared = 0;
+  const defaultSelection = {
+    removeAllRanges() { selectionCleared++; },
+  };
 
   const win = {
     addEventListener(type, fn) {
@@ -454,6 +463,9 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
     dispatch(type, evt = {}) {
       (winListeners.get(type) || []).slice().forEach(fn => fn(evt));
     },
+    getSelection() {
+      return selection === 'default' ? defaultSelection : selection;
+    },
   };
 
   const doc = {
@@ -461,6 +473,22 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
     getElementById: id => byId.get(id) || null,
     createElement: tag => makeEl(tag),
     createTextNode: text => ({ nodeType: 3, textContent: String(text), parentNode: null }),
+    addEventListener(type, fn) {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    },
+    removeEventListener(type, fn) {
+      const arr = docListeners.get(type);
+      if (!arr) return;
+      const i = arr.indexOf(fn);
+      if (i >= 0) arr.splice(i, 1);
+    },
+    dispatch(type, evt = {}) {
+      (docListeners.get(type) || []).slice().forEach(fn => fn(evt));
+    },
+    listenerCount(type) {
+      return (docListeners.get(type) || []).length;
+    },
   };
 
   const ctx = vm.createContext({
@@ -554,6 +582,7 @@ function gridHarness({ zone = '', eventResponses = {}, pokeOk = true } = {}) {
   return {
     ctx, win, doc, getEl, layoutCols, pokes, toasts, pops, modals, fetched,
     getAfterChangeCount: () => afterChangeCount,
+    getSelectionCleared: () => selectionCleared,
     runTimers(maxMs = Infinity) {
       for (const [id, entry] of [...timers.entries()]) {
         if ((entry.ms || 0) <= maxMs) {
@@ -941,4 +970,140 @@ test('mid-fetch view reload cancels recurring move with revert and toast, and tr
   assert.equal(h.pokes.length, 0);
   assert.equal(h.toasts.length, 1);
   assert.match(h.toasts[0].text, /reloaded.*not moved/i);
+});
+
+test('calendar.css disables text selection in month and time grid views and during drag', () => {
+  const ruleFor = selector => {
+    const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const m = cssSource.match(new RegExp(`^${escaped}\\s*\\{([^}]*)\\}`, 'm'));
+    assert.ok(m, `expected CSS rule for ${selector}`);
+    return m[1];
+  };
+
+  for (const sel of ['#month-view', '#time-view', '.blk.draggable']) {
+    const decls = ruleFor(sel);
+    assert.match(decls, /\buser-select\s*:\s*none\b/, `${sel} should set user-select: none`);
+    assert.match(decls, /-webkit-user-select\s*:\s*none\b/, `${sel} should set -webkit-user-select: none`);
+  }
+
+  const dragDecls = ruleFor('body.is-dragging, body.is-dragging *');
+  assert.match(dragDecls, /\buser-select\s*:\s*none\s*!important\b/);
+  assert.match(dragDecls, /-webkit-user-select\s*:\s*none\s*!important\b/);
+
+  // Non-grid views and detail surfaces must stay selectable
+  for (const sel of ['#pop', '#modal', '#settings-modal', '#tasks-view']) {
+    const decls = ruleFor(sel);
+    assert.doesNotMatch(decls, /\buser-select\s*:\s*none\b/, `${sel} should remain selectable`);
+  }
+});
+
+test('drag start clears active text selection, suppresses selectstart and dragstart, and cleans up', async () => {
+  const evDetail = {
+    id: 'sel1@zod', cal: 'default', cat: 'timed', kind: 'once',
+    start_ms: Date.UTC(2026, 11, 14, 9, 0), zone: 'none', fin: 'dur', dur_min: 60,
+    meta: { name: 'Design review' },
+  };
+  const h = gridHarness({ eventResponses: { 'sel1@zod': evDetail } });
+  const rw = {
+    id: 'sel1@zod', cal: 'default', idx: 0, cat: 'timed', kind: 'once', all: false,
+    name: 'Design review', color: '#2563eb', note: '',
+    l: Date.UTC(2026, 11, 14, 9, 0), r: Date.UTC(2026, 11, 14, 10, 0),
+  };
+  const ro = {
+    id: 'selro@zod', cal: 'ro', idx: 0, cat: 'timed', kind: 'once', all: false,
+    name: 'Read-only event', color: '#888888', note: '',
+    l: Date.UTC(2026, 11, 15, 9, 0), r: Date.UTC(2026, 11, 15, 10, 0),
+  };
+
+  h.ctx.renderTimeGrid([rw, ro], 7);
+  const cols = h.layoutCols(100);
+  const blk = cols[0].querySelector('.blk');
+  const roBlk = cols[1].querySelector('.blk');
+
+  const dispatchSelectStart = () => {
+    let prevented = false;
+    h.doc.dispatch('selectstart', { preventDefault() { prevented = true; } });
+    return prevented;
+  };
+
+  // Before any drag: selectstart is not prevented
+  assert.equal(dispatchSelectStart(), false);
+  assert.equal(h.getSelectionCleared(), 0);
+
+  // Native HTML5 dragstart is prevented on draggable blocks (not attached on read-only)
+  let dragStartPrevented = false;
+  blk.dispatch('dragstart', { preventDefault() { dragStartPrevented = true; } });
+  assert.equal(dragStartPrevented, true);
+  assert.equal(roBlk.getListeners('dragstart').length, 0);
+
+  // 1. Pointer down clears active text selection immediately & blocks selectstart even before threshold
+  blk.dispatch('pointerdown', { button: 0, clientX: 80, clientY: 550, pointerType: 'mouse' });
+  assert.equal(h.getSelectionCleared(), 1);
+  assert.equal(h.doc.listenerCount('selectstart'), 1);
+  assert.equal(dispatchSelectStart(), true);
+
+  // Crossing drag threshold activates drag and clears selection again
+  h.win.dispatch('pointermove', { clientX: 280, clientY: 670 });
+  assert.equal(h.doc.body.classList.contains('is-dragging'), true);
+  assert.equal(h.getSelectionCleared(), 2);
+  assert.equal(dispatchSelectStart(), true);
+
+  // Dropping removes selectstart listener and restores normal selection
+  h.win.dispatch('pointerup', { clientX: 280, clientY: 670 });
+  assert.equal(h.doc.listenerCount('selectstart'), 0);
+  assert.equal(dispatchSelectStart(), false);
+  await settled();
+
+  // Re-fetch cols/blk after optimistic renderTimeGrid (rw moved to Wed, col 2)
+  const cols2 = h.layoutCols(100);
+  const blk2 = cols2[2].querySelector('.blk');
+
+  // 2. Click under threshold (never activates) still cleans up selectstart listener on pointerup
+  const clearedBeforeClick = h.getSelectionCleared();
+  blk2.dispatch('pointerdown', { button: 0, clientX: 280, clientY: 670, pointerType: 'mouse' });
+  assert.equal(h.getSelectionCleared(), clearedBeforeClick + 1);
+  assert.equal(h.doc.listenerCount('selectstart'), 1);
+  assert.equal(dispatchSelectStart(), true);
+  h.win.dispatch('pointerup', { clientX: 281, clientY: 671 });
+  assert.equal(h.doc.listenerCount('selectstart'), 0);
+  assert.equal(dispatchSelectStart(), false);
+
+  // 3. Touch swipe cancel cleans up selectstart listener
+  blk2.dispatch('pointerdown', { button: 0, clientX: 280, clientY: 670, pointerType: 'touch' });
+  assert.equal(h.doc.listenerCount('selectstart'), 1);
+  h.win.dispatch('pointermove', { clientX: 280, clientY: 690 });
+  assert.equal(h.doc.listenerCount('selectstart'), 0);
+  assert.equal(dispatchSelectStart(), false);
+
+  // 4. Blur mid-drag cleans up selectstart listener
+  blk2.dispatch('pointerdown', { button: 0, clientX: 280, clientY: 670, pointerType: 'mouse' });
+  h.win.dispatch('pointermove', { clientX: 380, clientY: 730 });
+  assert.equal(h.doc.listenerCount('selectstart'), 1);
+  h.win.dispatch('blur', {});
+  assert.equal(h.doc.listenerCount('selectstart'), 0);
+  assert.equal(dispatchSelectStart(), false);
+});
+
+test('clearSelection tolerates null window.getSelection() without breaking drag', async () => {
+  const evDetail = {
+    id: 'nullsel@zod', cal: 'default', cat: 'timed', kind: 'once',
+    start_ms: Date.UTC(2026, 11, 14, 9, 0), zone: 'none', fin: 'dur', dur_min: 60,
+    meta: { name: 'Null selection test' },
+  };
+  const h = gridHarness({ eventResponses: { 'nullsel@zod': evDetail }, selection: null });
+  const row = {
+    id: 'nullsel@zod', cal: 'default', idx: 0, cat: 'timed', kind: 'once', all: false,
+    name: 'Null selection test', color: '#2563eb', note: '',
+    l: Date.UTC(2026, 11, 14, 9, 0), r: Date.UTC(2026, 11, 14, 10, 0),
+  };
+
+  h.ctx.renderTimeGrid([row], 7);
+  const cols = h.layoutCols(100);
+  const blk = cols[0].querySelector('.blk');
+  blk.dispatch('pointerdown', { button: 0, clientX: 80, clientY: 550, pointerType: 'mouse' });
+  h.win.dispatch('pointermove', { clientX: 180, clientY: 670 });
+  h.win.dispatch('pointerup', { clientX: 180, clientY: 670 });
+  await settled();
+  assert.equal(h.pokes.length, 1);
+  assert.equal(h.pokes[0].start_ms, Date.UTC(2026, 11, 15, 11, 0));
 });
