@@ -242,4 +242,35 @@
     (expect-eq !>(4.000) !>((dom-count:rr r s0 dom)))
     (expect !>((gth (dom-count:rr r s0 6.000) 5.000)))
   ==
+::  "1,2,…,n" or, for neg, "-1,-2,…,-n"
+++  upto
+  |=  [n=@ud neg=?]
+  ^-  tape
+  =/  l=(list tape)
+    %+  turn  (gulf 1 n)
+    |=(k=@ud ^-(tape ?:(neg (weld "-" (a-co:co k)) (a-co:co k))))
+  (zing (join "," l))
+::  the BY-lists multiply: every month day is checked against every BYDAY,
+::  and a yearly rule does that for each of its months. A rule past 500
+::  slots a month is not read, one an ordinary calendar writes (twelve
+::  months of 31 days, of 25 weekdays) is.
+++  test-parse-bounds-the-product
+  =/  days=tape  :(weld (upto 31 |) "," (upto 31 &))
+  =/  ords=tape  "1MO,2MO,3MO,4MO,-1MO,-2MO,-3MO,-4MO"
+  =/  many=tape
+    %-  zing
+    %+  join  ","
+    ^-  (list tape)
+    %+  turn  (gulf 1 16)
+    |=(k=@ud :(weld (a-co:co k) "MO," (a-co:co k) "TU," (a-co:co k) "WE," (a-co:co k) "TH"))
+  =/  m12=tape  (upto 12 |)
+  =/  is  |=(t=tape ?=(^ (parse:rr (crip t))))
+  ;:  weld
+    (expect !>((is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYMONTHDAY=" (upto 31 |)))))
+    (expect !>((is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYDAY=MO,TU,WE,TH,FR"))))
+    (expect !>((is :(weld "FREQ=MONTHLY;BYMONTHDAY=" days ";BYDAY=" ords))))
+    (expect !>(!(is :(weld "FREQ=MONTHLY;BYMONTHDAY=" days ";BYDAY=" many))))
+    (expect !>(!(is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYDAY=" many))))
+    (expect !>(!(is :(weld "FREQ=YEARLY;BYMONTHDAY=" days ";BYDAY=" ords))))
+  ==
 --

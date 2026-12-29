@@ -121,8 +121,10 @@
   (sham [expansion horizon.c zone.c (~(run by cals.c) |=(k=cal seq.k))])
 ::  +expansion: bumped when a rule's occurrences change for the same
 ::  data (v37: a day an RRULE names twice is one occurrence; v39: DAILY
-::  with BYMONTH and BYMONTHDAY is yearly)
-++  expansion  %39
+::  with BYMONTH and BYMONTHDAY is yearly; v40: a walk is bounded by
+::  work and a COUNT is no longer shortened, a rule over 500 slots is
+::  not read)
+++  expansion  %40
 ++  on-order  ((on @da (set ref)) lth)
 ::
 ++  on-log    ((on @ud logent) lth)
@@ -412,7 +414,7 @@
   ::  a once event has index 0 and no other: no dead run to wait out
   ?:  &(=(%once name.kind.recur) (gth idx 0))  [out ~]
   ::  moments come a batch at a time, so the kind's memos live through it
-  =?  buf  ?=(~ buf)  (moments-at k args.recur start.recur (gulf idx (add idx 63)))
+  =?  buf  ?=(~ buf)  (moments-at k args.recur start.recur (gulf idx (add idx (min 63 idx))))
   =/  moment=(unit @da)  ?~(buf ~ i.buf)
   =.  buf  ?~(buf ~ t.buf)
   =.  work  (dec work)

@@ -1830,12 +1830,16 @@
   ?~  k  e
   =/  first=(unit [idx=@ud at=@da])
     =/  idx=@ud  0
-    =/  ats=(list (unit @da))
-      (moments-at:cal u.k args.recur.ev start.recur.ev (gulf 0 max-dead:cal))
+    =|  ats=(list (unit @da))
     |-  ^-  (unit [@ud @da])
-    ?~  ats  ~
-    ?^  i.ats  `[idx u.i.ats]
-    $(idx +(idx), ats t.ats)
+    ?:  (gth idx max-dead:cal)  ~
+    ::  index 0 alone first (an anchored rule is usually live there),
+    ::  then batches that double, so the rule's memos live through them
+    =?  ats  ?=(~ ats)  (moments-at:cal u.k args.recur.ev start.recur.ev (gulf idx (add idx (min 63 idx))))
+    =/  at=(unit @da)  ?~(ats ~ i.ats)
+    =.  ats  ?~(ats ~ t.ats)
+    ?^  at  `[idx u.at]
+    $(idx +(idx))
   ?~  first  e
   =/  rc2=recur:cal  recur.ev(start at.u.first)
   ::  the first index live: the indices line up, and the bound stands
@@ -1866,7 +1870,7 @@
   |-
   ?:  |(=(~ want) (gth dead max-dead:cal) (gth idx max-live:cal))  got
   ::  a batch at a time, so the kind's memos live through it
-  =?  buf  ?=(~ buf)  (moments-at:cal u.k args.rc start.rc (gulf idx (add idx 63)))
+  =?  buf  ?=(~ buf)  (moments-at:cal u.k args.rc start.rc (gulf idx (add idx (min 63 idx))))
   =/  m=(unit @da)  ?~(buf ~ i.buf)
   =.  buf  ?~(buf ~ t.buf)
   ?~  m  $(idx +(idx), dead +(dead))
@@ -6007,7 +6011,7 @@
     =|  buf=(list (unit @da))
     |-  ^-  @ud
     ?:  |((gth dead 400) (gth idx 10.000))  idx
-    =?  buf  ?=(~ buf)  (moments-at:cal u.kg args.recur start.recur (gulf idx (add idx 63)))
+    =?  buf  ?=(~ buf)  (moments-at:cal u.kg args.recur start.recur (gulf idx (add idx (min 63 idx))))
     =/  moment=(unit @da)  ?~(buf ~ i.buf)
     =.  buf  ?~(buf ~ t.buf)
     ?~  moment  $(idx +(idx), dead +(dead))

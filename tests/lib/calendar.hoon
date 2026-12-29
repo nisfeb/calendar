@@ -1,7 +1,7 @@
 ::  Unit tests for /lib/calendar: what the occurrence cache is current
 ::  for, and the walks that build it staying bounded.
 ::
-/+  *test, cal=calendar, once=rules-once, krr=rules-rrule, tarball
+/+  *test, cal=calendar, rr=rrule, once=rules-once, krr=rules-rrule, tarball
 |%
 ++  kind-for
   |=  r=rail:tarball
@@ -167,16 +167,34 @@
     (expect !>((gth (lent (tap:on-order:cal order.res)) 1.000)))
     (expect !>((~(has by stops.res) %e)))
   ==
-::  a walk that is mostly dead slots (a leap day, one year in four) ends
-::  at its work budget and says so, not silently: it saw max-work indices
+::  a walk that is mostly dead slots (a leap day that is a Monday, one
+::  year in 28) ends at its work budget and says so, not silently: it
+::  saw max-work indices, well short of the fuel of live ones
 ++  test-walk-work-budget-sets-stop
-  =/  thru=@da  (add at (mul ~d365 100.000))
-  =/  e=event:cal  (pricey 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29' ~)
+  =/  thru=@da  (add at (mul ~d365 50.000))
+  =/  e=event:cal  (pricey 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29;BYDAY=MO' ~)
   =/  res  (inflate:cal (malt ~[[%e e]]) kind-for thru ~)
   =/  live=@ud  (lent (starts e thru))
   ;:  weld
     (expect !>((~(has by stops.res) %e)))
-    (expect !>(&((gth live 4.000) (lth live 6.000))))
+    (expect !>(&((gth live 500) (lth live max-live:cal))))
+  ==
+::  the worst rule the parser still reads: 62 month days against 8
+::  ordinal weekdays is 496 slots in every month. It walks to its fuel in
+::  moments, from an old start.
+++  test-walk-worst-accepted-rule-bounded
+  =/  days=tape
+    %-  zing
+    %+  join  `tape`","
+    %+  turn  (weld (gulf 1 31) (turn (gulf 1 31) |=(n=@ud (add n 100))))
+    |=(n=@ud ?:((gth n 100) (weld "-" (a-co:co (sub n 100))) (a-co:co n)))
+  =/  txt=@t
+    (crip :(weld "FREQ=MONTHLY;BYMONTHDAY=" days ";BYDAY=1MO,2MO,3MO,4MO,-1MO,-2MO,-3MO,-4MO"))
+  =/  e=event:cal  (pricey txt ~)
+  =/  res  (inflate:cal (malt ~[[%e e]]) kind-for (add at (mul ~d365 2.000)) ~)
+  ;:  weld
+    (expect !>(?=(^ (parse:rr txt))))
+    (expect !>((gth (lent (tap:on-order:cal order.res)) 1.000)))
   ==
 ::  a kind that crashes at one index leaves that index empty and the rest
 ::  of its batch as they were
