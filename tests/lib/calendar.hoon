@@ -179,10 +179,11 @@
     (expect !>((~(has by stops.res) %e)))
     (expect !>(&((gth live 500) (lth live max-live:cal))))
   ==
-::  the worst rule the parser still reads: 62 month days against 8
+::  a costly rule the parser still reads: 62 month days against 8
 ::  ordinal weekdays is 496 slots in every month. It walks to its fuel in
-::  moments, from an old start.
-++  test-walk-worst-accepted-rule-bounded
+::  moments, from an old start. Fewer month days against more weekdays
+::  costs more, since each month then yields fewer slots.
+++  test-walk-costly-accepted-rule-bounded
   =/  days=tape
     %-  zing
     %+  join  `tape`","
