@@ -1,7 +1,7 @@
 ::  Unit tests for /lib/ics: folding long lines out and back, and a COUNT
 ::  read from a file held to the cap.
 ::
-/+  *test, ics, cal=calendar
+/+  *test, ics, cal=calendar, rr=rrule
 |%
 ::  a content line of n octets
 ++  long  |=(n=@ud ^-(tape (weld "DESCRIPTION:" (reap (sub n 12) 'x'))))
@@ -361,4 +361,28 @@
     ::  and the sizes that mean something are read as before
     (expect-eq !>(~m10) !>((parse-duration:ics 'PT10M')))
   ==
+::  X-GRUBBERY-ARGS whose until_naive is not a number is not ours: stored,
+::  every walk of the series would crash, so the rrule text wins
+++  test-args-with-bad-until-not-kept
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:u@test"  "SUMMARY:u"  "DTSTART:20261101T100000Z"
+        "RRULE:FREQ=DAILY;UNTIL=20261201T100000Z"  "X-GRUBBERY-KIND:rrule"
+        "X-GRUBBERY-ARGS:{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":\"soon\"}"
+        "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  =/  got  (to-entry:ics i.ves ~)
+  ?>  ?=(^ got)
+  ?>  ?=(%timed -.event.e.u.got)
+  =/  rc=recur:cal  recur.event.e.u.got
+  ::  the args it stored must be readable
+  (expect !>(?=(^ (mole |.((of-args:rr args.rc))))))
+::  and an event already stored with such args (before they were refused)
+::  is a rule that cannot be walked, not a crash in the CalDAV query
+++  test-stored-bad-args-do-not-crash
+  =/  bad=(map @t json)
+    (malt ~[['rrule' s+'FREQ=DAILY;UNTIL=20261201T100000Z'] ['until_naive' s+'soon']])
+  (expect-eq !>(*(unit rule:rr)) !>((of-args-memo:rr bad)))
 --

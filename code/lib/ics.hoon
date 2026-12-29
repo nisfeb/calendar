@@ -933,6 +933,10 @@
           &(?=(^ (bare rrule.ve)) =((bare u.u.said) (bare rrule.ve)))
       ==
     ?.  same-rule  ~
+    ::  args an rrule cannot be read from (until_naive that is not a
+    ::  number) are not ours: stored, every walk of the series would crash
+    ::  (the JSON poke refuses them the same way)
+    ?:  &(=(%rrule kind) ?=(~ (mole |.((of-args:rr p.u.j)))))  ~
     ?:  &(=(%every kind) =(~s0 (fall (mole |.((mins:~(. ja:rules p.u.j) 'period'))) ~s0)))  ~
     ?.  (~(has by p.u.j) 'at')  `p.u.j
     =/  tod=@dr  (sub sd (day-floor:rules sd))

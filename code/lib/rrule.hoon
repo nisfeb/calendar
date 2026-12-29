@@ -262,7 +262,9 @@
 ++  of-args-memo
   |=  args=(map @t json)
   ~+
-(of-args args)
+  ::  args that cannot be read (a stored event from before they were
+  ::  refused) are a rule this side cannot walk, not a crash
+  (fall (mole |.((of-args args))) ~)
 ::  +of-args: the rule an rrule kind's args hold, as the kind reads it:
 ::  "until_naive" (unix ms) stands in for a UTC UNTIL read into a zone
 ++  of-args
