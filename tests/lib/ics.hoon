@@ -341,4 +341,49 @@
 ++  test-line-has-no-breaks
   =/  out=tape  (line:ics "UID" "a\0d\0aATTENDEE:mailto:x@y")
   (expect-eq !>("UID:aATTENDEE:mailto:x@y\0d\0a") !>(out))
+::  PRIORITY 9 is the lowest there is, and kept; 10 is not a priority
+++  test-priority-range-edges
+  =/  one
+    |=  pr=tape
+    ^-  @ud
+    =/  body=@t
+      %-  crip
+      %-  zing
+      %+  turn
+        :~  "BEGIN:VCALENDAR"  "BEGIN:VTODO"  "UID:p@test"  "SUMMARY:p"
+            (weld "PRIORITY:" pr)  "END:VTODO"  "END:VCALENDAR"
+        ==
+      |=(l=tape (weld l crlf:ics))
+    =/  ves=(list vevent:ics)  (events:ics body)
+    ?>  ?=([* ~] ves)
+    (meta-priority:cal (read-meta:ics i.ves))
+  ;:  weld
+    (expect-eq !>(9) !>((one "9")))
+    (expect-eq !>(1) !>((one "1")))
+    (expect-eq !>(0) !>((one "10")))
+    (expect-eq !>(0) !>((one "0")))
+  ==
+::  a space survives in a line; only control characters are dropped
+++  test-line-keeps-spaces
+  ;:  weld
+    (expect-eq !>((weld "SUMMARY:a b" crlf:ics)) !>((line:ics "SUMMARY" "a b")))
+    (expect-eq !>((weld "SUMMARY:ab" crlf:ics)) !>((line:ics "SUMMARY" "a\0db")))
+    (expect-eq !>((weld "SUMMARY:a\09b" crlf:ics)) !>((line:ics "SUMMARY" "a\09b")))
+  ==
+::  BEGIN:VEVENT may be followed by spaces up to 16 bytes (the limit on
+::  a line that is looked at for one), and not past it
+++  test-begin-space-limit
+  =/  with
+    |=  n=@ud
+    ^-  (list vevent:ics)
+    %-  events:ics
+    %-  crip
+    ;:  weld
+      "BEGIN:VCALENDAR\0d\0aBEGIN:VEVENT"  (reap n ' ')  "\0d\0aUID:s@test\0d\0a"
+      "SUMMARY:s\0d\0aDTSTART:20261101T100000Z\0d\0aEND:VEVENT\0d\0aEND:VCALENDAR\0d\0a"
+    ==
+  ;:  weld
+    (expect-eq !>(1) !>((lent (with 4))))
+    (expect-eq !>(0) !>((lent (with 5))))
+  ==
 --
