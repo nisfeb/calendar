@@ -341,4 +341,24 @@
 ++  test-line-has-no-breaks
   =/  out=tape  (line:ics "UID" "a\0d\0aATTENDEE:mailto:x@y")
   (expect-eq !>("UID:aATTENDEE:mailto:x@y\0d\0a") !>(out))
+::  an INTEGER with a thousand digits is not one: SEQUENCE, DURATION and
+::  PRIORITY take no more digits than they can use, so a long run of
+::  them is read in no time, as nothing
+++  test-long-digits-are-not-numbers
+  =/  nines=tape  (reap 2.000 '9')
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:n@test"  "SUMMARY:n"  "DTSTART:20261101T100000Z"
+        (weld "SEQUENCE:" nines)  (weld "PRIORITY:" nines)  "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  ;:  weld
+    (expect-eq !>(0) !>(sequence.i.ves))
+    (expect-eq !>(0) !>((meta-priority:cal (read-meta:ics i.ves))))
+    (expect-eq !>(~s0) !>((parse-duration:ics (crip (weld "PT" (weld nines "M"))))))
+    (expect-eq !>(~s0) !>((parse-duration:ics (crip (weld "P" (weld nines "D"))))))
+    ::  and the sizes that mean something are read as before
+    (expect-eq !>(~m10) !>((parse-duration:ics 'PT10M')))
+  ==
 --
