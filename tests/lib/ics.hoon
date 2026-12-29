@@ -1,7 +1,7 @@
 ::  Unit tests for /lib/ics: folding long lines out and back, and a COUNT
 ::  read from a file held to the cap.
 ::
-/+  *test, ics, cal=calendar
+/+  *test, ics, cal=calendar, rr=rrule
 |%
 ::  a content line of n octets
 ++  long  |=(n=@ud ^-(tape (weld "DESCRIPTION:" (reap (sub n 12) 'x'))))
@@ -341,4 +341,69 @@
 ++  test-line-has-no-breaks
   =/  out=tape  (line:ics "UID" "a\0d\0aATTENDEE:mailto:x@y")
   (expect-eq !>("UID:aATTENDEE:mailto:x@y\0d\0a") !>(out))
+::  an INTEGER with a thousand digits is not one: SEQUENCE, DURATION and
+::  PRIORITY take no more digits than they can use, so a long run of
+::  them is read in no time, as nothing
+++  test-long-digits-are-not-numbers
+  =/  nines=tape  (reap 2.000 '9')
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:n@test"  "SUMMARY:n"  "DTSTART:20261101T100000Z"
+        (weld "SEQUENCE:" nines)  (weld "PRIORITY:" nines)  "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  ;:  weld
+    (expect-eq !>(0) !>(sequence.i.ves))
+    (expect-eq !>(0) !>((meta-priority:cal (read-meta:ics i.ves))))
+    (expect-eq !>(~s0) !>((parse-duration:ics (crip (weld "PT" (weld nines "M"))))))
+    (expect-eq !>(~s0) !>((parse-duration:ics (crip (weld "P" (weld nines "D"))))))
+    ::  and the sizes that mean something are read as before
+    (expect-eq !>(~m10) !>((parse-duration:ics 'PT10M')))
+  ==
+::  X-GRUBBERY-ARGS whose until_naive is not a number is not ours: stored,
+::  every walk of the series would crash, so the rrule text wins
+++  test-args-with-bad-until-not-kept
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:u@test"  "SUMMARY:u"  "DTSTART:20261101T100000Z"
+        "RRULE:FREQ=DAILY;UNTIL=20261201T100000Z"  "X-GRUBBERY-KIND:rrule"
+        "X-GRUBBERY-ARGS:\{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":\"soon\"}"
+        "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  =/  got  (to-entry:ics i.ves ~)
+  ?>  ?=(^ got)
+  ?>  ?=(%timed -.event.e.u.got)
+  =/  rc=recur:cal  recur.event.e.u.got
+  ::  the args it stored must be readable
+  (expect !>(?=(^ (mole |.((of-args:rr args.rc))))))
+::  and an event already stored with such args (before they were refused)
+::  is a rule that cannot be walked, not a crash in the CalDAV query
+++  test-stored-bad-args-do-not-crash
+  =/  bad=(map @t json)
+    (malt ~[['rrule' s+'FREQ=DAILY;UNTIL=20261201T100000Z'] ['until_naive' s+'soon']])
+  (expect-eq !>(*(unit rule:rr)) !>((of-args-memo:rr bad)))
+::  X-GRUBBERY-ARGS is read only up to the size real args have: an
+::  until_naive of thousands of digits is quadratic to read, so the rrule
+::  text wins and the stored args hold no such number
+++  test-long-args-not-kept
+  =/  nines=tape  (reap 5.000 '9')
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:l@test"  "SUMMARY:l"  "DTSTART:20261101T100000Z"
+        "RRULE:FREQ=DAILY;UNTIL=20261201T100000Z"  "X-GRUBBERY-KIND:rrule"
+        %+  weld
+          "X-GRUBBERY-ARGS:\{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":"
+        (weld nines "}")
+        "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  =/  got  (to-entry:ics i.ves ~)
+  ?>  ?=(^ got)
+  ?>  ?=(%timed -.event.e.u.got)
+  =/  rc=recur:cal  recur.event.e.u.got
+  (expect !>((lth (met 3 (en:json:html o+args.rc)) 1.100)))
 --

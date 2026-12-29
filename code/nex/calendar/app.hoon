@@ -1801,8 +1801,8 @@
   =/  rc=recur:cal  recur.ev
   =/  k=(unit kind:rules)  (kind-for kind.rc)
   ?~  k  ~
-  %+  murn  (sort ~(tap in ex) lth)
-  |=(idx=@ud (fall (mole |.((u.k args.rc start.rc idx))) ~))
+  =/  idxs=(list @ud)  (sort ~(tap in ex) lth)
+  (murn (moments-at:cal u.k args.rc start.rc idxs) same)
 ::  +object-exdates: the skips an export writes as EXDATE: not the ones an
 ::  override child stands in for, whose RECURRENCE-ID says it already (an
 ::  EXDATE too would cancel the instance a client moved)
@@ -1830,9 +1830,14 @@
   ?~  k  e
   =/  first=(unit [idx=@ud at=@da])
     =/  idx=@ud  0
+    =|  ats=(list (unit @da))
     |-  ^-  (unit [@ud @da])
     ?:  (gth idx max-dead:cal)  ~
-    =/  at=(unit @da)  (fall (mole |.((u.k args.recur.ev start.recur.ev idx))) ~)
+    ::  index 0 alone first (an anchored rule is usually live there),
+    ::  then batches that double, so the rule's memos live through them
+    =?  ats  ?=(~ ats)  (moments-at:cal u.k args.recur.ev start.recur.ev (gulf idx (add idx (min 63 idx))))
+    =/  at=(unit @da)  ?~(ats ~ i.ats)
+    =.  ats  ?~(ats ~ t.ats)
     ?^  at  `[idx u.at]
     $(idx +(idx))
   ?~  first  e
@@ -1861,9 +1866,13 @@
   =|  got=(set @ud)
   =/  idx=@ud  0
   =/  dead=@ud  0
+  =|  buf=(list (unit @da))
   |-
   ?:  |(=(~ want) (gth dead max-dead:cal) (gth idx max-live:cal))  got
-  =/  m=(unit @da)  (fall (mole |.((u.k args.rc start.rc idx))) ~)
+  ::  a batch at a time, so the kind's memos live through it
+  =?  buf  ?=(~ buf)  (moments-at:cal u.k args.rc start.rc (gulf idx (add idx (min 63 idx))))
+  =/  m=(unit @da)  ?~(buf ~ i.buf)
+  =.  buf  ?~(buf ~ t.buf)
   ?~  m  $(idx +(idx), dead +(dead))
   =/  at=@da  (key u.m)
   ?:  (gth at hi)  got
@@ -5999,10 +6008,12 @@
   =/  cap=@ud
     =/  idx=@ud  0
     =/  dead=@ud  0
+    =|  buf=(list (unit @da))
     |-  ^-  @ud
     ?:  |((gth dead 400) (gth idx 10.000))  idx
-    =/  moment=(unit @da)
-      (fall (mole |.((u.kg args.recur start.recur idx))) ~)
+    =?  buf  ?=(~ buf)  (moments-at:cal u.kg args.recur start.recur (gulf idx (add idx (min 63 idx))))
+    =/  moment=(unit @da)  ?~(buf ~ i.buf)
+    =.  buf  ?~(buf ~ t.buf)
     ?~  moment  $(idx +(idx), dead +(dead))
     ?:  (gth u.moment lim)  idx
     $(idx +(idx), dead 0)

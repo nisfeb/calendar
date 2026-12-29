@@ -202,4 +202,75 @@
     (expect-eq !>(`~2027.3.15..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 1)))
     (expect-eq !>(`~2028.3.1..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 2)))
   ==
+::  a MONTHLY rule naming 64 distinct weekday ordinals costs a lot per
+::  index unless the candidates of a month are remembered; with them the
+::  walk to the index cap takes a moment, not minutes
+++  test-count-dom-bounds-work-per-step
+  =/  days=(list tape)  `(list tape)`~["MO" "TU" "WE" "TH" "FR" "SA" "SU"]
+  =/  ords=(list tape)  `(list tape)`~["1" "2" "3" "4" "5" "-1" "-2" "-3" "-4" "-5"]
+  =/  all=(list tape)
+    =|  out=(list tape)
+    |-  ^-  (list tape)
+    ?~  ords  (flop out)
+    =/  ds=(list tape)  days
+    |-  ^-  (list tape)
+    ?~  ds  ^$(ords t.ords)
+    $(ds t.ds, out [(weld i.ords i.ds) out])
+  =/  txt=tape  (weld "FREQ=MONTHLY;BYDAY=" `tape`(zing (join `tape`"," (scag 64 all))))
+  =/  r  (rule (crip txt))
+  =/  got=@ud  (count-dom:rr r s0 99.999)
+  =/  back=@ud  (dom-count:rr r s0 got)
+  ;:  weld
+    (expect-eq !>(max-idx:rr) !>(got))
+    (expect !>((gth back 0)))
+    (expect !>((lte back got)))
+  ==
+::  an ordinary rule keeps the whole index cap: seven weekdays, 5000
+::  occurrences is well inside it
+++  test-count-dom-ordinary-rule-unbounded
+  =/  r  (rule 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU')
+  =/  got=@ud  (count-dom:rr r s0 5.000)
+  (expect !>(&((gte got 5.000) (lte got 10.000))))
+::  a rule naming every day of the month keeps its COUNT: 4000 of them
+::  are about 4075 indices (the 29th to 31st are dead in some months), and
+::  an export reads a stored bound of 6000 indices back as the count it
+::  holds, not a smaller one
+++  test-count-keeps-every-day-of-month
+  =/  r  (rule 'FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31')
+  =/  dom=@ud  (count-dom:rr r s0 4.000)
+  ;:  weld
+    (expect-eq !>(4.000) !>((dom-count:rr r s0 dom)))
+    (expect !>((gth (dom-count:rr r s0 6.000) 5.000)))
+  ==
+::  "1,2,…,n" or, for neg, "-1,-2,…,-n"
+++  upto
+  |=  [n=@ud neg=?]
+  ^-  tape
+  =/  l=(list tape)
+    %+  turn  (gulf 1 n)
+    |=(k=@ud ^-(tape ?:(neg (weld "-" (a-co:co k)) (a-co:co k))))
+  (zing (join "," l))
+::  the BY-lists multiply: every month day is checked against every BYDAY,
+::  and a yearly rule does that for each of its months. A rule past 500
+::  slots a month is not read, one an ordinary calendar writes (twelve
+::  months of 31 days, of 25 weekdays) is.
+++  test-parse-bounds-the-product
+  =/  days=tape  :(weld (upto 31 |) "," (upto 31 &))
+  =/  ords=tape  "1MO,2MO,3MO,4MO,-1MO,-2MO,-3MO,-4MO"
+  =/  many=tape
+    %-  zing
+    %+  join  ","
+    ^-  (list tape)
+    %+  turn  (gulf 1 16)
+    |=(k=@ud :(weld (a-co:co k) "MO," (a-co:co k) "TU," (a-co:co k) "WE," (a-co:co k) "TH"))
+  =/  m12=tape  (upto 12 |)
+  =/  is  |=(t=tape ?=(^ (parse:rr (crip t))))
+  ;:  weld
+    (expect !>((is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYMONTHDAY=" (upto 31 |)))))
+    (expect !>((is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYDAY=MO,TU,WE,TH,FR"))))
+    (expect !>((is :(weld "FREQ=MONTHLY;BYMONTHDAY=" days ";BYDAY=" ords))))
+    (expect !>(!(is :(weld "FREQ=MONTHLY;BYMONTHDAY=" days ";BYDAY=" many))))
+    (expect !>(!(is :(weld "FREQ=YEARLY;BYMONTH=" m12 ";BYDAY=" many))))
+    (expect !>(!(is :(weld "FREQ=YEARLY;BYMONTHDAY=" days ";BYDAY=" ords))))
+  ==
 --

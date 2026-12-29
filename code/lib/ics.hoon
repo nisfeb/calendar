@@ -176,7 +176,7 @@
       (gr 'RRULE')
       (parse-exdates props)
       (murn alarms parse-alarm)
-      (fall (rush (gr 'SEQUENCE') dem) 0)
+      (fall (small-dem (gr 'SEQUENCE')) 0)
       (gr 'X-GRUBBERY-KIND')
       (gv 'X-GRUBBERY-ARGS')
       ?:(todo 'todo' (gr 'X-GRUBBERY-CAT'))
@@ -202,10 +202,21 @@
   =/  end=?  =('END' (key-param k.u.tr 'RELATED'))
   ?:  &(!end |(!late =(~s0 d)))  `[[%rel d] desc]
   `[[%off end late d] desc]
+::  +small-dem: a decimal read with no more than 12 characters (an RFC
+::  5545 INTEGER is 10 digits). +dem is quadratic in a run of digits, and
+::  a line can be as long as the file, so a longer one is not read at all.
+++  small-dem
+  |=  t=@t
+  ^-  (unit @ud)
+  ?:  (gth (met 3 t) 12)  ~
+  (rush t dem)
 ::  +parse-duration: P[nW][nD][T[nH][nM][nS]], leading sign ignored
 ++  parse-duration
   |=  v=@t
   ^-  @dr
+  ::  a real duration is a few dozen characters; the number in a longer
+  ::  one is quadratic to read (num is built a digit at a time)
+  ?:  (gth (met 3 v) 64)  ~s0
   =/  s=tape  (trip v)
   =.  s  ?:(&(?=(^ s) |(=('-' i.s) =('+' i.s))) t.s s)
   ?.  &(?=(^ s) =('P' i.s))  ~s0
@@ -745,7 +756,7 @@
   =/  guests=(list json)  (murn (all-props extra.ve 'ATTENDEE') guest-json)
   =/  org=(unit json)  (biff (get-prop extra.ve 'ORGANIZER') guest-json)
   ::  PRIORITY (RFC 5545): 1 highest to 9 lowest; 0 or unreadable is none
-  =/  pri=@ud  (fall (biff (get-prop extra.ve 'PRIORITY') |=(p=prop (rush v.p dem))) 0)
+  =/  pri=@ud  (fall (biff (get-prop extra.ve 'PRIORITY') |=(p=prop (small-dem v.p))) 0)
   %-  ~(gas by *(map @t json))
   ^-  (list [@t json])
   ;:  weld
@@ -911,6 +922,9 @@
   ::  still reads as ours. Args the kind cannot run are not ours either.
   =/  own-args=(unit (map @t json))
     ?:  |(=('' args.ve) =('' kind.ve))  ~
+    ::  args are a rule (1 KiB at most) and a few numbers, and a number
+    ::  is read a digit at a time, quadratically: a long one is not ours
+    ?:  (gth (met 3 args.ve) 4.096)  ~
     =/  j=(unit json)  (de:json:html args.ve)
     ?.  ?=([~ %o *] j)  ~
     =/  kind=@ta  kind.ve
@@ -922,6 +936,10 @@
           &(?=(^ (bare rrule.ve)) =((bare u.u.said) (bare rrule.ve)))
       ==
     ?.  same-rule  ~
+    ::  args an rrule cannot be read from (until_naive that is not a
+    ::  number) are not ours: stored, every walk of the series would crash
+    ::  (the JSON poke refuses them the same way)
+    ?:  &(=(%rrule kind) ?=(~ (mole |.((of-args:rr p.u.j)))))  ~
     ?:  &(=(%every kind) =(~s0 (fall (mole |.((mins:~(. ja:rules p.u.j) 'period'))) ~s0)))  ~
     ?.  (~(has by p.u.j) 'at')  `p.u.j
     =/  tod=@dr  (sub sd (day-floor:rules sd))

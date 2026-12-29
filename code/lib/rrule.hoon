@@ -101,12 +101,22 @@
     %+  murn  (fall (bind (get 'BYMONTH') |=(v=@t (split ',' v))) ~)
     |=(v=@t (rush v dem))
   ?:  |((gth (lent byday) 64) (gth (lent bymonthday) 62) (gth (lent bymonth) 12))  ~
-  ::  the slots a month holds (a BYDAY without an ordinal is five): past
-  ::  70, a yearly walk sorts thousands at every step
-  =/  slots=@ud
-    ?^  bymonthday  (lent bymonthday)
-    (roll byday |=([b=^byday n=@ud] (add n ?~(ord.b 5 1))))
-  ?:  (gth slots 70)  ~
+  ::  the work a month holds: a BYDAY without an ordinal is five slots,
+  ::  and with a BYMONTHDAY each day it names is checked against every
+  ::  BYDAY, so the two multiply. A yearly rule does that for each of its
+  ::  months (all twelve when it names a BYMONTHDAY or BYDAY). Past 500 a
+  ::  walk spends its time sorting and checking, the longest an ordinary
+  ::  rule needs is a BYMONTH of twelve with 31 days or 25 weekdays.
+  =/  days=@ud  (roll byday |=([b=^byday n=@ud] (add n ?~(ord.b 5 1))))
+  =/  month=@ud
+    ?~  bymonthday  days
+    (mul (lent bymonthday) (max 1 (lent byday)))
+  =/  work=@ud
+    ?.  =(%yearly freq)  month
+    %+  mul  month
+    ?^  bymonth  (lent bymonth)
+    ?:(|(?=(^ bymonthday) ?=(^ byday)) 12 1)
+  ?:  |((gth days 70) (gth work 500))  ~
   =/  wkst=wkd:rules  (fall (biff (get 'WKST') parse-wkd) %mon)
   ::  the 20th Monday of the year is not read here
   ?:  &(=(%yearly freq) ?=(~ bymonth) (lien byday |=(b=^byday ?=(^ ord.b))))  ~
@@ -251,7 +261,9 @@
 ++  of-args-memo
   |=  args=(map @t json)
   ~+
-  (of-args args)
+  ::  args that cannot be read (a stored event from before they were
+  ::  refused) are a rule this side cannot walk, not a crash
+  (fall (mole |.((of-args args))) ~)
 ::  +of-args: the rule an rrule kind's args hold, as the kind reads it:
 ::  "until_naive" (unix ms) stands in for a UTC UNTIL read into a zone
 ++  of-args
@@ -288,6 +300,7 @@
 ::  +month-candidates: the days of [y m] a monthly rule names, sorted
 ++  month-candidates
   |=  [r=rule y=@ud m=@ud default-dom=@ud]
+  ~+
   ^-  (list (unit @da))
   =/  len=@ud  (days-in-month:rules y m)
   ?^  bymonthday.r
@@ -357,14 +370,28 @@
   =/  dom-last=@ud  (sub len back)
   ?:  (lth dom-last (mul 7 (dec n)))  ~
   (on-date:rules y m (sub dom-last (mul 7 (dec n))))
+::  +month-lead: the slots in the start's month, and how many fall before
+::  the start. The same at every index of a walk, so remembered.
+++  month-lead
+  |=  [r=rule day0=@da]
+  ~+
+  ^-  [n=@ud pre=@ud]
+  =/  =date  (yore day0)
+  =/  cand0=(list (unit @da))  (month-candidates r y.date m.date d.t.date)
+  [(lent cand0) (lent (skim cand0 |=(u=(unit @da) &(?=(^ u) (lth u.u day0)))))]
+++  year-lead
+  |=  [r=rule day0=@da months=(list @ud)]
+  ~+
+  ^-  [n=@ud pre=@ud]
+  =/  =date  (yore day0)
+  =/  cand0=(list (unit @da))  (year-candidates r y.date months d.t.date)
+  [(lent cand0) (lent (skim cand0 |=(u=(unit @da) &(?=(^ u) (lth u.u day0)))))]
 ++  monthly
   |=  [r=rule day0=@da idx=@ud]
   ^-  (unit @da)
   =/  =date  (yore day0)
-  =/  cand0=(list (unit @da))  (month-candidates r y.date m.date d.t.date)
-  =/  n=@ud  (lent cand0)
+  =/  [n=@ud pre=@ud]  (month-lead r day0)
   ?:  =(0 n)  ~
-  =/  pre=@ud  (lent (skim cand0 |=(u=(unit @da) &(?=(^ u) (lth u.u day0)))))
   =/  g=@ud  (add idx pre)
   =/  period=@ud  (div g n)
   =/  [y=@ud m=@ud]  (month-add:rules y.date m.date (mul interval.r period))
@@ -383,10 +410,8 @@
     ?:  |(?=(^ bymonthday.r) ?=(^ byday.r))  (gulf 1 12)
     ~[m.date]
   =/  cands  |=(y=@ud (year-candidates r y months d.t.date))
-  =/  cand0=(list (unit @da))  (cands y.date)
-  =/  n=@ud  (lent cand0)
+  =/  [n=@ud pre=@ud]  (year-lead r day0 months)
   ?:  =(0 n)  ~
-  =/  pre=@ud  (lent (skim cand0 |=(u=(unit @da) &(?=(^ u) (lth u.u day0)))))
   =/  g=@ud  (add idx pre)
   =/  period=@ud  (div g n)
   =/  cand=(list (unit @da))  (cands (add y.date (mul interval.r period)))
