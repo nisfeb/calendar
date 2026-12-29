@@ -922,6 +922,9 @@
   ::  still reads as ours. Args the kind cannot run are not ours either.
   =/  own-args=(unit (map @t json))
     ?:  |(=('' args.ve) =('' kind.ve))  ~
+    ::  args are a rule (1 KiB at most) and a few numbers, and a number
+    ::  is read a digit at a time, quadratically: a long one is not ours
+    ?:  (gth (met 3 args.ve) 4.096)  ~
     =/  j=(unit json)  (de:json:html args.ve)
     ?.  ?=([~ %o *] j)  ~
     =/  kind=@ta  kind.ve

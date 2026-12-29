@@ -385,4 +385,25 @@
   =/  bad=(map @t json)
     (malt ~[['rrule' s+'FREQ=DAILY;UNTIL=20261201T100000Z'] ['until_naive' s+'soon']])
   (expect-eq !>(*(unit rule:rr)) !>((of-args-memo:rr bad)))
+::  X-GRUBBERY-ARGS is read only up to the size real args have: an
+::  until_naive of thousands of digits is quadratic to read, so the rrule
+::  text wins and the stored args hold no such number
+++  test-long-args-not-kept
+  =/  nines=tape  (reap 5.000 '9')
+  =/  ves=(list vevent:ics)
+    %-  events:ics
+    %-  body
+    :~  "BEGIN:VEVENT"  "UID:l@test"  "SUMMARY:l"  "DTSTART:20261101T100000Z"
+        "RRULE:FREQ=DAILY;UNTIL=20261201T100000Z"  "X-GRUBBERY-KIND:rrule"
+        %+  weld
+          "X-GRUBBERY-ARGS:\{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":"
+        (weld nines "}")
+        "END:VEVENT"
+    ==
+  ?>  ?=([* ~] ves)
+  =/  got  (to-entry:ics i.ves ~)
+  ?>  ?=(^ got)
+  ?>  ?=(%timed -.event.e.u.got)
+  =/  rc=recur:cal  recur.event.e.u.got
+  (expect !>((lth (met 3 (en:json:html o+args.rc)) 1.100)))
 --

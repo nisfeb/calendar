@@ -269,6 +269,9 @@
 ::
 ++  max-dead  400
 ++  max-live  10.000
+::  how many indices one walk looks at, live or dead: a rule whose
+::  slots are mostly dead would otherwise walk max-live times max-dead
+++  max-work  20.000
 ::
 ++  da-to-ms  |=(d=@da `@ud`?:((lth d ~1970.1.1) 0 (div (mul (sub d ~1970.1.1) 1.000) ~s1)))
 ::  +ms-json: a moment as unix ms, below zero before 1970 (+da-to-ms
@@ -385,10 +388,11 @@
   =?  stops  ?=(^ stop.res)  (~(put by stops) id u.stop.res)
   $(todo t.todo)
 ::  +walk-recur: walk idx forward from the anchor, dressing each live
-::  moment, until it passes thru or the dead/fuel guards trip.
-::  stop is the last walked moment when fuel ran out short of thru —
-::  the event's coverage truly ends there. ~ = fully walked (passed
-::  thru, hit its count, or the rule exhausted).
+::  moment, until it passes thru or the dead/fuel/work guards trip.
+::  stop is the last walked moment (the anchor when none was live) when
+::  fuel or work ran out short of thru, the event's coverage truly ends
+::  there. ~ = fully walked (passed thru, hit its count, or the rule
+::  exhausted).
 ::
 ++  walk-recur
   |=  $:  [out=order id=eid =recur =bound k=kind:rules thru=@da]
@@ -397,15 +401,21 @@
   ^-  [order (unit @da)]
   =/  dead=@ud  0
   =/  fuel=@ud  max-live
+  =/  work=@ud  max-work
   =/  last=(unit @da)  ~
+  =|  buf=(list (unit @da))
   |-
   ?:  =(0 fuel)  [out last]
+  ?:  =(0 work)  [out `(fall last start.recur)]
   ?:  (gth dead max-dead)  [out ~]
   ?:  &(?=(^ dom.bound) (gte idx u.dom.bound))  [out ~]
   ::  a once event has index 0 and no other: no dead run to wait out
   ?:  &(=(%once name.kind.recur) (gth idx 0))  [out ~]
-  =/  moment=(unit @da)
-    (fall (mole |.((k args.recur start.recur idx))) ~)
+  ::  moments come a batch at a time, so the kind's memos live through it
+  =?  buf  ?=(~ buf)  (moments-at k args.recur start.recur (gulf idx (add idx 63)))
+  =/  moment=(unit @da)  ?~(buf ~ i.buf)
+  =.  buf  ?~(buf ~ t.buf)
+  =.  work  (dec work)
   ?~  moment  $(idx +(idx), dead +(dead))
   ?:  (gth u.moment thru)  [out ~]
   ?:  (~(has in except.bound) idx)
@@ -415,6 +425,19 @@
   ?~  spans  $(idx +(idx), dead +(dead))
   =.  out  (add-spans out id idx u.spans)
   $(idx +(idx), dead 0, fuel (dec fuel), last `u.moment)
+::  +moments-at: a kind's moment at each index, as the walks read them (~
+::  where it has none or crashes). One mole holds the batch: a mole that
+::  returns drops the memos its kind made, so a mole per index re-did a
+::  rule's expensive parts at every one. Only a batch that crashes is
+::  retried an index at a time.
+::
+++  moments-at
+  |=  [k=kind:rules args=(map @t json) start=@da idxs=(list @ud)]
+  ^-  (list (unit @da))
+  =/  all=(unit (list (unit @da)))
+    (mole |.((turn idxs |=(i=@ud (k args start i)))))
+  ?^  all  u.all
+  (turn idxs |=(i=@ud (fall (mole |.((k args start i))) ~)))
 ::  +inflate-date: a bare [month day] enumerated per year across
 ::  [1970, year-of-thru]. idx = year - 1970, a stable per-year handle.
 ::  Surfaces in past windows because it walks from 1970 forward.

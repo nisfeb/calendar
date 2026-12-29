@@ -226,33 +226,22 @@
 ::  The index cap +apply-until already has: a series longer than that
 ::  ends there (10.000 days is 27 years of a daily event).
 ++  max-idx  10.000
-::  +max-work: how many named slots a walk may look at in all. Each index
-::  asks a monthly or yearly rule for every slot its BY-lists name, so a
-::  rule naming 64 weekday ordinals costs 64 times the index: 10.000
-::  indices of it held the ship for minutes. +walk-cap turns the work
-::  into an index bound; an ordinary rule (a few slots) keeps +max-idx.
-++  max-work  100.000
-++  walk-cap
-  |=  r=rule
-  ^-  @ud
-  (min max-idx (div max-work (max 1 (add (lent byday.r) (lent bymonthday.r)))))
 ::  +count-dom: the index bound that holds a rule's first n occurrences
 ++  count-dom
   |=  [r=rule start=@da n=@ud]
   ^-  @ud
-  =/  cap=@ud  (walk-cap r)
   =|  [idx=@ud got=@ud dead=@ud]
   |-
-  ?:  |(=(got n) (gth dead 400) (gte idx cap))  idx
+  ?:  |(=(got n) (gth dead 400) (gte idx max-idx))  idx
   ?~  (occurrence r start idx)  $(idx +(idx), dead +(dead))
   $(idx +(idx), got +(got), dead 0)
 ::  +dom-count: how many occurrences lie below an index bound (walked no
-::  further than +walk-cap)
+::  further than +max-idx)
 ++  dom-count
   |=  [r=rule start=@da dom=@ud]
   ^-  @ud
   =|  [idx=@ud got=@ud]
-  =.  dom  (min dom (walk-cap r))
+  =.  dom  (min dom max-idx)
   |-
   ?:  (gte idx dom)  got
   $(idx +(idx), got ?~((occurrence r start idx) got +(got)))

@@ -203,8 +203,8 @@
     (expect-eq !>(`~2028.3.1..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 2)))
   ==
 ::  a MONTHLY rule naming 64 distinct weekday ordinals costs a lot per
-::  index; the walk is bounded by work, not only by index, so it ends in
-::  moments (it ran about 3 minutes to the index cap, COUNT=99999)
+::  index unless the candidates of a month are remembered; with them the
+::  walk to the index cap takes a moment, not minutes
 ++  test-count-dom-bounds-work-per-step
   =/  days=(list tape)  `(list tape)`~["MO" "TU" "WE" "TH" "FR" "SA" "SU"]
   =/  ords=(list tape)  `(list tape)`~["1" "2" "3" "4" "5" "-1" "-2" "-3" "-4" "-5"]
@@ -221,8 +221,8 @@
   =/  got=@ud  (count-dom:rr r s0 99.999)
   =/  back=@ud  (dom-count:rr r s0 got)
   ;:  weld
-    (expect !>((lte got 2.000)))
-    (expect !>((gth got 0)))
+    (expect-eq !>(max-idx:rr) !>(got))
+    (expect !>((gth back 0)))
     (expect !>((lte back got)))
   ==
 ::  an ordinary rule keeps the whole index cap: seven weekdays, 5000
@@ -231,4 +231,15 @@
   =/  r  (rule 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU')
   =/  got=@ud  (count-dom:rr r s0 5.000)
   (expect !>(&((gte got 5.000) (lte got 10.000))))
+::  a rule naming every day of the month keeps its COUNT: 4000 of them
+::  are about 4075 indices (the 29th to 31st are dead in some months), and
+::  an export reads a stored bound of 6000 indices back as the count it
+::  holds, not a smaller one
+++  test-count-keeps-every-day-of-month
+  =/  r  (rule 'FREQ=MONTHLY;BYMONTHDAY=1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31')
+  =/  dom=@ud  (count-dom:rr r s0 4.000)
+  ;:  weld
+    (expect-eq !>(4.000) !>((dom-count:rr r s0 dom)))
+    (expect !>((gth (dom-count:rr r s0 6.000) 5.000)))
+  ==
 --
