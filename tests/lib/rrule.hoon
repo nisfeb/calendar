@@ -202,4 +202,33 @@
     (expect-eq !>(`~2027.3.15..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 1)))
     (expect-eq !>(`~2028.3.1..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 2)))
   ==
+::  a MONTHLY rule naming 64 distinct weekday ordinals costs a lot per
+::  index; the walk is bounded by work, not only by index, so it ends in
+::  moments (it ran about 3 minutes to the index cap, COUNT=99999)
+++  test-count-dom-bounds-work-per-step
+  =/  days=(list tape)  `(list tape)`~["MO" "TU" "WE" "TH" "FR" "SA" "SU"]
+  =/  ords=(list tape)  `(list tape)`~["1" "2" "3" "4" "5" "-1" "-2" "-3" "-4" "-5"]
+  =/  all=(list tape)
+    =|  out=(list tape)
+    |-  ^-  (list tape)
+    ?~  ords  (flop out)
+    =/  ds=(list tape)  days
+    |-  ^-  (list tape)
+    ?~  ds  ^$(ords t.ords)
+    $(ds t.ds, out [(weld i.ords i.ds) out])
+  =/  txt=tape  (weld "FREQ=MONTHLY;BYDAY=" `tape`(zing (join `tape`"," (scag 64 all))))
+  =/  r  (rule (crip txt))
+  =/  got=@ud  (count-dom:rr r s0 99.999)
+  =/  back=@ud  (dom-count:rr r s0 got)
+  ;:  weld
+    (expect !>((lte got 2.000)))
+    (expect !>((gth got 0)))
+    (expect !>((lte back got)))
+  ==
+::  an ordinary rule keeps the whole index cap: seven weekdays, 5000
+::  occurrences is well inside it
+++  test-count-dom-ordinary-rule-unbounded
+  =/  r  (rule 'FREQ=MONTHLY;BYDAY=MO,TU,WE,TH,FR,SA,SU')
+  =/  got=@ud  (count-dom:rr r s0 5.000)
+  (expect !>(&((gte got 5.000) (lte got 10.000))))
 --
