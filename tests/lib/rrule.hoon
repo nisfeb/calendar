@@ -201,5 +201,89 @@
     (expect-eq !>(`~2027.3.1..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 0)))
     (expect-eq !>(`~2027.3.15..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 1)))
     (expect-eq !>(`~2028.3.1..09.00.00) !>((occurrence:rr r ~2027.3.1..09.00.00 2)))
+  ==::  the list caps again, with distinct values: a repeated value is one
+::  (test-parse-list-caps), so only distinct ones reach the cap
+++  distinct-byday
+  |=  n=@ud
+  ^-  @t
+  =/  days=(list tape)  ~["MO" "TU" "WE" "TH" "FR" "SA" "SU"]
+  =/  all=(list tape)
+    %-  zing
+    %+  turn  (gulf 1 5)
+    |=  o=@ud
+    %+  weld
+      (turn days |=(d=tape :(weld (scow %ud o) d)))
+    (turn days |=(d=tape :(weld "-" (scow %ud o) d)))
+  =/  body=tape  (zing (turn (scag n all) |=(t=tape (weld t ","))))
+  (crip (weld "FREQ=MONTHLY;BYDAY=" body))
+++  test-parse-distinct-list-caps
+  =/  md=tape
+    %-  zing
+    %+  join  ","
+    ^-  (list tape)
+    %+  turn  (gulf 1 31)
+    |=(d=@ud ^-(tape :(weld (scow %ud d) "," "-" (scow %ud d))))
+  ;:  weld
+    ::  64 weekdays with an ordinal: 64 slots, at the cap
+    (expect-eq !>(64) !>((lent byday:(rule (distinct-byday 64)))))
+    (expect !>(?=(~ (parse:rr (distinct-byday 65)))))
+    ::  -31..-1 and 1..31 are 62 days; a 63rd value is one past
+    (expect-eq !>(62) !>((lent bymonthday:(rule (crip (weld "FREQ=MONTHLY;BYMONTHDAY=" md))))))
+    (expect !>(?=(~ (parse:rr (crip (weld "FREQ=MONTHLY;BYMONTHDAY=32," md))))))
   ==
+::  a BYDAY or BYMONTH only changes the kind of a rule that is DAILY with
+::  an INTERVAL of 1; any other rule keeps its FREQ
+++  test-parse-keeps-freq
+  ;:  weld
+    (expect-eq !>(%weekly) !>(freq:(rule 'FREQ=WEEKLY;BYDAY=FR;BYMONTHDAY=13')))
+    (expect-eq !>(%yearly) !>(freq:(rule 'FREQ=YEARLY;BYMONTH=1;BYDAY=MO')))
+    (expect-eq !>(%monthly) !>(freq:(rule 'FREQ=MONTHLY;BYMONTH=2;BYMONTHDAY=29')))
+    (expect-eq !>(%daily) !>(freq:(rule 'FREQ=DAILY;INTERVAL=2;BYMONTH=2;BYMONTHDAY=29')))
+    (expect-eq !>(%daily) !>(freq:(rule 'FREQ=DAILY;INTERVAL=2;BYDAY=FR;BYMONTHDAY=13')))
+  ==
+::  a run of dead slots ends the walk at 401, not 400
+++  test-count-dom-dead-run
+  =/  never  (rule 'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=30')
+  (expect-eq !>(401) !>((count-dom:rr never s0 1)))
+::  a YEARLY ordinal weekday is read only with a BYMONTH to say which
+::  month's 20th Monday it would be; a plain weekday needs neither
+++  test-parse-yearly-ordinal-needs-bymonth
+  ;:  weld
+    (expect !>(?=(^ (parse:rr 'FREQ=YEARLY;BYMONTH=1;BYDAY=2MO'))))
+    (expect !>(?=(^ (parse:rr 'FREQ=YEARLY;BYDAY=MO'))))
+    (expect !>(?=(~ (parse:rr 'FREQ=YEARLY;BYDAY=2MO'))))
+  ==
+::  a YEARLY with a BYMONTHDAY or BYDAY and no BYMONTH names days in every
+::  month of the year, not only the start's month
+++  test-yearly-without-bymonth
+  =/  md  (rule 'FREQ=YEARLY;BYMONTHDAY=1')
+  =/  wd  (rule 'FREQ=YEARLY;BYDAY=MO')
+  ;:  weld
+    (expect-eq !>(`~2026.12.1..10.00.00) !>((occurrence:rr md ~2026.11.1..10.00.00 1)))
+    (expect-eq !>(`~2027.1.1..10.00.00) !>((occurrence:rr md ~2026.11.1..10.00.00 2)))
+    ::  dead slots (a month's missing fifth Monday) sit among the indexes,
+    ::  so the live ones are read in order
+    %+  expect-eq
+      !>(~[~2026.11.2..10.00.00 ~2026.11.9..10.00.00 ~2026.11.16..10.00.00 ~2026.11.23..10.00.00 ~2026.11.30..10.00.00 ~2026.12.7..10.00.00])
+    !>((scag 6 (murn (gulf 0 80) |=(i=@ud (occurrence:rr wd ~2026.11.2..10.00.00 i)))))
+  ==
+::  an UNTIL is replaced by the zone-read one only when there is both an
+::  UNTIL and an "until_naive" to replace it with
+++  test-of-args-until-naive
+  =/  at  (rule 'FREQ=DAILY;UNTIL=20261103T000000Z')
+  =/  key  'rrule'
+  =/  args
+    |=  [t=@t extra=(list [@t json])]
+    ^-  (map @t json)
+    (malt `(list [@t json])`[[key s+t] extra])
+  ;:  weld
+    ::  no until_naive: the rule's own UNTIL
+    (expect-eq !>(until.at) !>(until:(need (of-args:rr (args 'FREQ=DAILY;UNTIL=20261103T000000Z' ~)))))
+    ::  until_naive (unix ms) stands in for the UNTIL
+    (expect-eq !>(`(add ~1970.1.1 ~s1)) !>(until:(need (of-args:rr (args 'FREQ=DAILY;UNTIL=20261103T000000Z' ~[['until_naive' n+'1000']])))))
+    ::  and makes one where there was none: never
+    (expect-eq !>(~) !>(until:(need (of-args:rr (args 'FREQ=DAILY' ~[['until_naive' n+'1000']])))))
+  ==
+++  test-nth-of-month-zero
+  (expect-eq !>(~) !>((nth-of-month:rr 2.026 10 --0 %fri)))
 --

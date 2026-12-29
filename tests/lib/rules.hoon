@@ -63,6 +63,9 @@
     (expect-eq !>(~) !>((on-date:rules 2.026 2 29)))
     (expect-eq !>(~) !>((on-date:rules 2.026 13 1)))
     (expect-eq !>(~) !>((on-date:rules 2.026 1 0)))
+    ::  month 0 is none, month 12 the last
+    (expect-eq !>(~) !>((on-date:rules 2.026 0 1)))
+    (expect-eq !>(`~2026.12.31) !>((on-date:rules 2.026 12 31)))
     (expect-eq !>(`~2026.1.31) !>((on-date:rules 2.026 1 31)))
     (expect-eq !>(~2026.11.2) !>((day-floor:rules ~2026.11.2..23.59.59)))
   ==
