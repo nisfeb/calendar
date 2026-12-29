@@ -369,7 +369,7 @@
     %-  body
     :~  "BEGIN:VEVENT"  "UID:u@test"  "SUMMARY:u"  "DTSTART:20261101T100000Z"
         "RRULE:FREQ=DAILY;UNTIL=20261201T100000Z"  "X-GRUBBERY-KIND:rrule"
-        "X-GRUBBERY-ARGS:{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":\"soon\"}"
+        "X-GRUBBERY-ARGS:\{\"rrule\":\"FREQ=DAILY;UNTIL=20261201T100000Z\",\"until_naive\":\"soon\"}"
         "END:VEVENT"
     ==
   ?>  ?=([* ~] ves)
